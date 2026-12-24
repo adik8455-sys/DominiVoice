@@ -1,0 +1,182 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		111111111111111111111101 /* DominoVoiceApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 111111111111111111111102 /* DominoVoiceApp.swift */; };
+		111111111111111111111103 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 111111111111111111111104 /* ContentView.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		111111111111111111111100 /* DominoVoice.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = DominoVoice.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		111111111111111111111102 /* DominoVoiceApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DominoVoiceApp.swift; sourceTree = "<group>"; };
+		111111111111111111111104 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		111111111111111111111105 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		111111111111111111111106 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		111111111111111111111107 = {
+			isa = PBXGroup;
+			children = (
+				111111111111111111111108 /* DominoVoice */,
+				111111111111111111111109 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		111111111111111111111108 /* DominoVoice */ = {
+			isa = PBXGroup;
+			children = (
+				111111111111111111111102 /* DominoVoiceApp.swift */,
+				111111111111111111111104 /* ContentView.swift */,
+				111111111111111111111105 /* Info.plist */,
+			);
+			path = DominoVoice;
+			sourceTree = "<group>";
+		};
+		111111111111111111111109 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				111111111111111111111100 /* DominoVoice.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		111111111111111111111110 /* DominoVoice */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 111111111111111111111111 /* Build configuration list for PBXNativeTarget "DominoVoice" */;
+			buildPhases = (
+				111111111111111111111112 /* Sources */,
+				111111111111111111111106 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = DominoVoice;
+			productName = DominoVoice;
+			productReference = 111111111111111111111100 /* DominoVoice.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		111111111111111111111113 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1500;
+				LastUpgradeCheck = 1500;
+			};
+			buildConfigurationList = 111111111111111111111114 /* Build configuration list for PBXProject "DominoVoice" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = he;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				he,
+				en,
+			);
+			mainGroup = 111111111111111111111107;
+			productRefGroup = 111111111111111111111109 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				111111111111111111111110 /* DominoVoice */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		111111111111111111111112 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				111111111111111111111101 /* DominoVoiceApp.swift in Sources */,
+				111111111111111111111103 /* ContentView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		111111111111111111111115 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = DominoVoice/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.custom.DominoVoice;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1";
+			};
+			name = Debug;
+		};
+		111111111111111111111116 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = DominoVoice/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.custom.DominoVoice;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		111111111111111111111111 /* Build configuration list for PBXNativeTarget "DominoVoice" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				111111111111111111111115 /* Debug */,
+				111111111111111111111116 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		111111111111111111111114 /* Build configuration list for PBXProject "DominoVoice" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				111111111111111111111115 /* Debug */,
+				111111111111111111111116 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 111111111111111111111113 /* Project object */;
+}

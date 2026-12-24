@@ -1,0 +1,24 @@
+workflows:
+  ios-unsigned-build:
+    name: Build iOS App (No Paid Dev Account Needed)
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      xcode: latest
+    scripts:
+      - name: Build unsigned .ipa for Sideloadly / AltStore
+        script: |
+          xcodebuild build \
+            -project DominoVoice.xcodeproj \
+            -scheme DominoVoice \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO
+          mkdir -p Payload
+          cp -r build/Build/Products/Release-iphoneos/DominoVoice.app Payload/
+          zip -r DominoVoice.ipa Payload
+    artifacts:
+      - DominoVoice.ipa
