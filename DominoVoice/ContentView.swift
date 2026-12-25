@@ -33,12 +33,14 @@ enum AppLanguage: String, CaseIterable, Identifiable {
 
 struct ScoreEntry: Identifiable, Codable {
     let id: UUID
+    let teamIndex: Int
     let teamName: String
     let points: Int
     let note: String
     
-    init(teamName: String, points: Int, note: String) {
+    init(teamIndex: Int, teamName: String, points: Int, note: String) {
         self.id = UUID()
+        self.teamIndex = teamIndex
         self.teamName = teamName
         self.points = points
         self.note = note
@@ -72,15 +74,16 @@ class DominoViewModel: NSObject, ObservableObject, SFSpeechRecognizerDelegate, A
         }
     }
     
-    @Published var nameA: String = "זוג א׳" { didSet { saveData() } }
-    @Published var nameB: String = "זוג ב׳" { didSet { saveData() } }
-    @Published var savedTeamPresets: [String] = ["זוג א׳", "זוג ב׳", "ראשון ושלישי", "שני ורביעי"] {
+    // מצב משחק: 2 (זוגות/2 שחקנים), 3 שחקנים, 4 שחקנים יחידים
+    @Published var playerCount: Int = 2 { didSet { saveData() } }
+    
+    @Published var names: [String] = ["זוג א׳", "זוג ב׳", "שחקן 3", "שחקן 4"] { didSet { saveData() } }
+    @Published var scores: [Int] = [0, 0, 0, 0] { didSet { saveData() } }
+    @Published var series: [Int] = [0, 0, 0, 0] { didSet { saveData() } }
+    
+    @Published var savedTeamPresets: [String] = ["זוג א׳", "זוג ב׳", "ראשון ושלישי", "שני ורביעי", "אדי", "דני", "יוסי", "רונן"] {
         didSet { savePresets() }
     }
-    @Published var scoreA: Int = 0 { didSet { saveData() } }
-    @Published var scoreB: Int = 0 { didSet { saveData() } }
-    @Published var seriesA: Int = 0 { didSet { saveData() } }
-    @Published var seriesB: Int = 0 { didSet { saveData() } }
     @Published var history: [ScoreEntry] = [] { didSet { saveData() } }
     
     // מצב מסך מלא (התחל משחק)
@@ -98,8 +101,7 @@ class DominoViewModel: NSObject, ObservableObject, SFSpeechRecognizerDelegate, A
     @Published var isDarkMode: Bool = true { didSet { saveData() } }
     @Published var useCustomBgColor: Bool = false { didSet { saveData() } }
     @Published var customBgColor: Color = Color(red: 0.08, green: 0.12, blue: 0.22)
-    @Published var colorA: Color = .blue
-    @Published var colorB: Color = .green
+    @Published var teamColors: [Color] = [.blue, .green, .orange, .purple]
     @Published var customCommands: [CustomVoiceCommand] = [] { didSet { saveCustomCommands() } }
     
     // שמע וזיהוי דיבור
@@ -145,17 +147,20 @@ class DominoViewModel: NSObject, ObservableObject, SFSpeechRecognizerDelegate, A
             case "startListen": return "הפעל האזנה קולית"
             case "stopListen": return "האזנה פעילה (לחץ להשהיה)"
             case "tapMic": return "לחץ להפעלת מיקרופון..."
-            case "listeningHint": return "מאזין... אמור שם ומספר (למשל: זוג א 15)"
+            case "listeningHint": return "מאזין... אמור שם ומספר (למשל: ראשון 15)"
             case "undo": return "בטל מהלך"
             case "newGame": return "משחק חדש"
             case "history": return "📜 היסטוריית ניקוד"
             case "settings": return "הגדרות"
             case "close": return "סגור"
             case "winTitle": return "🏆 ניצחון!"
-            case "teamPlaceholder": return "שם קבוצה"
-            case "choosePreset": return "בחר מהרשימה"
-            case "secPresets": return "רשימת שמות קבוצות שמורה"
-            case "presetPlaceholder": return "הוסף שם קבוצה/זוג..."
+            case "teamPlaceholder": return "שם שחקן / קבוצה"
+            case "secMode": return "מצב משחק (כמות משתתפים)"
+            case "mode2": return "2 (זוגות / יחידים)"
+            case "mode3": return "3 שחקנים"
+            case "mode4": return "4 שחקנים"
+            case "secPresets": return "רשימת שמות שמורה לבחירה מהירה"
+            case "presetPlaceholder": return "הוסף שם שחקן/זוג..."
             case "addPresetBtn": return "➕ הוסף לרשימה"
             case "secLang": return "שפה / Язык / Language"
             case "secAudio": return "ווליום ושמע"
@@ -168,8 +173,7 @@ class DominoViewModel: NSObject, ObservableObject, SFSpeechRecognizerDelegate, A
             case "darkMode": return "מצב כהה (רקע שחור)"
             case "customBgToggle": return "הפעל צבע רקע מותאם אישית"
             case "pickBgColor": return "בחר צבע רקע למסך"
-            case "pickColorA": return "צבע קבוצה א׳"
-            case "pickColorB": return "צבע קבוצה ב׳"
+            case "pickColor": return "צבע משתתף"
             case "secRules": return "חוקי משחק ואוטומציות"
             case "announce50Toggle": return "עדכון קולי אוטומטי בכל חציית 50 נק׳"
             case "wakeToggle": return "דרוש מילת התעוררות"
@@ -193,18 +197,21 @@ class DominoViewModel: NSObject, ObservableObject, SFSpeechRecognizerDelegate, A
             case "startListen": return "Включить микрофон"
             case "stopListen": return "Слушаю (нажмите для паузы)"
             case "tapMic": return "Нажмите для голосового ввода..."
-            case "listeningHint": return "Слушаю... назовите команду и очки"
+            case "listeningHint": return "Слушаю... назовите имя и очки"
             case "undo": return "Отменить ход"
             case "newGame": return "Новая игра"
             case "history": return "📜 История очков"
             case "settings": return "Настройки"
             case "close": return "Закрыть"
             case "winTitle": return "🏆 Победа!"
-            case "teamPlaceholder": return "Название команды"
-            case "choosePreset": return "Выбрать из списка"
-            case "secPresets": return "Сохранённые названия команд"
-            case "presetPlaceholder": return "Новое название команды..."
-            case "addPresetBtn": return "➕ Добавить в список"
+            case "teamPlaceholder": return "Имя / Команда"
+            case "secMode": return "Режим игры (кол-во игроков)"
+            case "mode2": return "2 (Пары / 1 на 1)"
+            case "mode3": return "3 игрока"
+            case "mode4": return "4 игрока"
+            case "secPresets": return "Сохранённые имена"
+            case "presetPlaceholder": return "Добавить имя..."
+            case "addPresetBtn": return "➕ Добавить"
             case "secLang": return "Язык / Language / שפה"
             case "secAudio": return "Звук и громкость"
             case "voiceToggle": return "Голосовая озвучка"
@@ -216,8 +223,7 @@ class DominoViewModel: NSObject, ObservableObject, SFSpeechRecognizerDelegate, A
             case "darkMode": return "Тёмная тема"
             case "customBgToggle": return "Свой цвет фона"
             case "pickBgColor": return "Выберите цвет фона"
-            case "pickColorA": return "Цвет команды А"
-            case "pickColorB": return "Цвет команды Б"
+            case "pickColor": return "Цвет игрока"
             case "secRules": return "Правила и автоматика"
             case "announce50Toggle": return "Авто-озвучка каждые 50 очков"
             case "wakeToggle": return "Слово активации"
@@ -241,17 +247,20 @@ class DominoViewModel: NSObject, ObservableObject, SFSpeechRecognizerDelegate, A
             case "startListen": return "Start Voice Listening"
             case "stopListen": return "Listening Active (Tap to Pause)"
             case "tapMic": return "Tap to start microphone..."
-            case "listeningHint": return "Listening... say team and points"
+            case "listeningHint": return "Listening... say player and points"
             case "undo": return "Undo"
             case "newGame": return "New Game"
             case "history": return "📜 Score History"
             case "settings": return "Settings"
             case "close": return "Close"
             case "winTitle": return "🏆 Victory!"
-            case "teamPlaceholder": return "Team Name"
-            case "choosePreset": return "Choose preset"
-            case "secPresets": return "Saved Team Name Presets"
-            case "presetPlaceholder": return "Add team/pair name..."
+            case "teamPlaceholder": return "Player / Team Name"
+            case "secMode": return "Game Mode (Players Count)"
+            case "mode2": return "2 (Pairs / 1v1)"
+            case "mode3": return "3 Players"
+            case "mode4": return "4 Players"
+            case "secPresets": return "Saved Player Name Presets"
+            case "presetPlaceholder": return "Add player/pair name..."
             case "addPresetBtn": return "➕ Add to List"
             case "secLang": return "Language / שפה / Язык"
             case "secAudio": return "Volume & Audio"
@@ -264,8 +273,7 @@ class DominoViewModel: NSObject, ObservableObject, SFSpeechRecognizerDelegate, A
             case "darkMode": return "Dark Mode"
             case "customBgToggle": return "Use Custom Background Color"
             case "pickBgColor": return "Choose Background Color"
-            case "pickColorA": return "Team A Color"
-            case "pickColorB": return "Team B Color"
+            case "pickColor": return "Player Color"
             case "secRules": return "Game Rules & Automation"
             case "announce50Toggle": return "Auto-announce every 50 points milestone"
             case "wakeToggle": return "Require Wake Word"
@@ -455,8 +463,10 @@ class DominoViewModel: NSObject, ObservableObject, SFSpeechRecognizerDelegate, A
                 lastHandledTime = Date()
                 isAwake = false
                 switch cmd.actionType {
-                case "addA": addScore(team: "A", rawPoints: cmd.points, note: "(\(cmd.phrase))")
-                case "addB": addScore(team: "B", rawPoints: cmd.points, note: "(\(cmd.phrase))")
+                case "add0": addScore(index: 0, rawPoints: cmd.points, note: "(\(cmd.phrase))")
+                case "add1": addScore(index: 1, rawPoints: cmd.points, note: "(\(cmd.phrase))")
+                case "add2": if playerCount >= 3 { addScore(index: 2, rawPoints: cmd.points, note: "(\(cmd.phrase))") }
+                case "add3": if playerCount >= 4 { addScore(index: 3, rawPoints: cmd.points, note: "(\(cmd.phrase))") }
                 case "undo": undoLast()
                 case "reset": resetCurrentGame()
                 case "readScore": readCurrentScore()
@@ -491,78 +501,83 @@ class DominoViewModel: NSObject, ObservableObject, SFSpeechRecognizerDelegate, A
             return
         }
         
-        let (team, points) = extractTeamAndPoints(from: text)
-        if points > 0, let validTeam = team {
+        let (teamIdx, points) = extractPlayerAndPoints(from: text)
+        if points > 0, let idx = teamIdx, idx < playerCount {
             lastHandledCommand = normalized
             lastHandledTime = Date()
             isAwake = false
-            statusDebug = "זוהה: \(validTeam == "A" ? nameA : nameB) +\(points)"
-            addScore(team: validTeam, rawPoints: points, note: "(קולי)")
+            statusDebug = "זוהה: \(names[idx]) +\(points)"
+            addScore(index: idx, rawPoints: points, note: "(קולי)")
         } else if points > 0 {
-            statusDebug = "זוהו \(points) נק׳ — ציין שם קבוצה"
+            statusDebug = "זוהו \(points) נק׳ — ציין שם שחקן/קבוצה"
         }
     }
     
-    private func extractTeamAndPoints(from rawText: String) -> (String?, Int) {
+    private func extractPlayerAndPoints(from rawText: String) -> (Int?, Int) {
         var text = rawText
         
-        let combinedMap: [(String, String, Int)] = [
-            ("1005", "A", 5), ("105", "A", 5),
-            ("1010", "A", 10), ("110", "A", 10),
-            ("1015", "A", 15), ("115", "A", 15),
-            ("1020", "A", 20), ("120", "A", 20),
-            ("1025", "A", 25), ("125", "A", 25),
-            ("1030", "A", 30), ("130", "A", 30),
-            ("1035", "A", 35), ("135", "A", 35),
-            ("1040", "A", 40), ("140", "A", 40),
-            ("2005", "B", 5), ("205", "B", 5),
-            ("2010", "B", 10), ("210", "B", 10),
-            ("2015", "B", 15), ("215", "B", 15),
-            ("2020", "B", 20), ("220", "B", 20),
-            ("2025", "B", 25), ("225", "B", 25),
-            ("2030", "B", 30), ("230", "B", 30),
-            ("2035", "B", 35), ("235", "B", 35),
-            ("2040", "B", 40), ("240", "B", 40)
+        let combinedMap: [(String, Int, Int)] = [
+            ("1005", 0, 5), ("105", 0, 5), ("1010", 0, 10), ("110", 0, 10),
+            ("1015", 0, 15), ("115", 0, 15), ("1020", 0, 20), ("120", 0, 20),
+            ("1025", 0, 25), ("125", 0, 25), ("1030", 0, 30), ("130", 0, 30),
+            ("1035", 0, 35), ("135", 0, 35), ("1040", 0, 40), ("140", 0, 40),
+            ("2005", 1, 5), ("205", 1, 5), ("2010", 1, 10), ("210", 1, 10),
+            ("2015", 1, 15), ("215", 1, 15), ("2020", 1, 20), ("220", 1, 20),
+            ("2025", 1, 25), ("225", 1, 25), ("2030", 1, 30), ("230", 1, 30),
+            ("2035", 1, 35), ("235", 1, 35), ("2040", 1, 40), ("240", 1, 40)
         ]
         
         if text.contains("זוג") || text.contains("קבוצה") {
-            for (pat, tm, pts) in combinedMap {
+            for (pat, idx, pts) in combinedMap {
                 if text.contains(pat) {
-                    return (tm, pts)
+                    return (idx, pts)
                 }
             }
         }
         
-        var team: String? = nil
-        let nA = nameA.lowercased().replacingOccurrences(of: "׳", with: "").replacingOccurrences(of: "'", with: "")
-        let nB = nameB.lowercased().replacingOccurrences(of: "׳", with: "").replacingOccurrences(of: "'", with: "")
-        let wordsA = nA.components(separatedBy: .whitespaces).filter { $0.count >= 2 && $0 != "ושלישי" && $0 != "ורביעי" }
-        let wordsB = nB.components(separatedBy: .whitespaces).filter { $0.count >= 2 && $0 != "ושלישי" && $0 != "ורביעי" }
+        var matchedIndex: Int? = nil
         
-        let triggersA = ["זוג א", "זוג אלף", "זוג 1", "זוג אחד", "קבוצה א", "קבוצה 1", "ראשון",
-                         "команда а", "команда 1", "первая", "первые",
-                         "team a", "team 1", "team one", "first"]
-        let triggersB = ["זוג ב", "זוג בית", "זוג 2", "זוג שתיים", "קבוצה ב", "קבוצה 2", "שני", "רביעי",
-                         "команда б", "команда 2", "вторая", "вторые",
-                         "team b", "team 2", "team two", "second"]
-        
-        if (!nA.isEmpty && text.contains(nA)) ||
-           triggersA.contains(where: { text.contains($0) }) ||
-           wordsA.contains(where: { text.contains($0) }) {
-            team = "A"
-        } else if (!nB.isEmpty && text.contains(nB)) ||
-                  triggersB.contains(where: { text.contains($0) }) ||
-                  wordsB.contains(where: { text.contains($0) }) {
-            team = "B"
+        // 1. בדיקת התאמה לשמות המותאמים אישית של המשתתפים (0 עד playerCount-1)
+        for i in 0..<playerCount {
+            let cleanName = names[i].lowercased()
+                .replacingOccurrences(of: "׳", with: "")
+                .replacingOccurrences(of: "'", with: "")
+                .trimmingCharacters(in: .whitespaces)
+            let words = cleanName.components(separatedBy: .whitespaces).filter { $0.count >= 2 && $0 != "ושלישי" && $0 != "ורביעי" }
+            
+            if (!cleanName.isEmpty && text.contains(cleanName)) || words.contains(where: { text.contains($0) }) {
+                matchedIndex = i
+                break
+            }
         }
         
-        for rem in ["זוג 1", "קבוצה 1", "זוג 2", "קבוצה 2", "команда 1", "команда 2", "team 1", "team 2"] {
+        // 2. מילות מפתח קבועות לפי מיקום (ראשון / שני / שלישי / רביעי)
+        if matchedIndex == nil {
+            let triggersByIdx: [[String]] = [
+                ["זוג א", "זוג אלף", "זוג 1", "זוג אחד", "קבוצה א", "קבוצה 1", "שחקן 1", "שחקן אחד", "ראשון",
+                 "команда а", "команда 1", "первый", "первая", "team a", "team 1", "player 1", "first"],
+                ["זוג ב", "זוג בית", "זוג 2", "זוג שתיים", "קבוצה ב", "קבוצה 2", "שחקן 2", "שחקן שתיים", "שני",
+                 "команда б", "команда 2", "второй", "вторая", "team b", "team 2", "player 2", "second"],
+                ["זוג ג", "קבוצה ג", "קבוצה 3", "שחקן 3", "שחקן שלוש", "שלישי",
+                 "команда в", "команда 3", "третий", "третья", "team c", "team 3", "player 3", "third"],
+                ["זוג ד", "קבוצה ד", "קבוצה 4", "שחקן 4", "שחקן ארבע", "רביעי",
+                 "команда г", "команда 4", "четвертый", "четвертая", "team d", "team 4", "player 4", "fourth"]
+            ]
+            for i in 0..<playerCount {
+                if triggersByIdx[i].contains(where: { text.contains($0) }) {
+                    matchedIndex = i
+                    break
+                }
+            }
+        }
+        
+        for rem in ["זוג 1", "קבוצה 1", "שחקן 1", "זוג 2", "קבוצה 2", "שחקן 2", "קבוצה 3", "שחקן 3", "קבוצה 4", "שחקן 4"] {
             text = text.replacingOccurrences(of: rem, with: "")
         }
         
         let numbers = text.components(separatedBy: CharacterSet.decimalDigits.inverted).compactMap { Int($0) }
         if let val = numbers.filter({ $0 >= 3 && $0 <= 180 }).last {
-            return (team, val)
+            return (matchedIndex, val)
         }
         
         let wordNumbers: [(String, Int)] = [
@@ -576,28 +591,29 @@ class DominoViewModel: NSObject, ObservableObject, SFSpeechRecognizerDelegate, A
         ]
         for (w, v) in wordNumbers {
             if text.contains(w) {
-                return (team, v)
+                return (matchedIndex, v)
             }
         }
         
-        return (team, 0)
+        return (matchedIndex, 0)
     }
     
-    func addScore(team: String, rawPoints: Int, note: String = "") {
+    func addScore(index: Int, rawPoints: Int, note: String = "") {
+        guard index >= 0 && index < playerCount else { return }
         let finalPts = roundToFive ? Int((Double(rawPoints) / 5.0).rounded() * 5) : rawPoints
         guard finalPts > 0 else { return }
         
-        let prevScore = (team == "A") ? scoreA : scoreB
-        let tName = (team == "A") ? nameA : nameB
-        if team == "A" { scoreA += finalPts } else { scoreB += finalPts }
-        let newScore = (team == "A") ? scoreA : scoreB
+        let prevScore = scores[index]
+        let tName = names[index]
+        scores[index] += finalPts
+        let newScore = scores[index]
         
-        history.insert(ScoreEntry(teamName: tName, points: finalPts, note: note), at: 0)
+        history.insert(ScoreEntry(teamIndex: index, teamName: tName, points: finalPts, note: note), at: 0)
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         
-        if scoreA >= targetScore || scoreB >= targetScore {
-            winnerName = (scoreA >= targetScore) ? nameA : nameB
-            if scoreA >= targetScore { seriesA += 1 } else { seriesB += 1 }
+        if newScore >= targetScore {
+            winnerName = tName
+            series[index] += 1
             speakWin(winner: winnerName)
             showWinAlert = true
             return
@@ -613,25 +629,35 @@ class DominoViewModel: NSObject, ObservableObject, SFSpeechRecognizerDelegate, A
         }
     }
     
+    func allScoresSummaryString() -> String {
+        var parts: [String] = []
+        for i in 0..<playerCount {
+            parts.append("\(names[i]) \(scores[i])")
+        }
+        return parts.joined(separator: ", ")
+    }
+    
     func readCurrentScore() {
+        let summary = allScoresSummaryString()
         let msg: String
         switch language {
-        case .he: msg = "מצב הניקוד: \(nameA) \(scoreA), \(nameB) \(scoreB)"
-        case .ru: msg = "Текущий счёт: \(nameA) \(scoreA), \(nameB) \(scoreB)"
-        case .en: msg = "Current score: \(nameA) \(scoreA), \(nameB) \(scoreB)"
+        case .he: msg = "מצב הניקוד: \(summary)"
+        case .ru: msg = "Текущий счёт: \(summary)"
+        case .en: msg = "Current score: \(summary)"
         }
         speak(msg)
     }
     
     private func speakMilestone50(teamName: String, milestone: Int) {
+        let summary = allScoresSummaryString()
         let msg: String
         switch language {
         case .he:
-            msg = "עדכון! \(teamName) עברו את ה-\(milestone) נקודות. המצב כעת: \(nameA) \(scoreA), \(nameB) \(scoreB)"
+            msg = "עדכון! \(teamName) עברו את ה-\(milestone) נקודות. המצב כעת: \(summary)"
         case .ru:
-            msg = "Внимание! \(teamName) прошли \(milestone) очков. Счёт: \(nameA) \(scoreA), \(nameB) \(scoreB)"
+            msg = "Внимание! \(teamName) прошли \(milestone) очков. Счёт: \(summary)"
         case .en:
-            msg = "Milestone! \(teamName) passed \(milestone) points. Score is now \(nameA) \(scoreA), \(nameB) \(scoreB)"
+            msg = "Milestone! \(teamName) passed \(milestone) points. Score is now \(summary)"
         }
         speak(msg)
     }
@@ -640,7 +666,7 @@ class DominoViewModel: NSObject, ObservableObject, SFSpeechRecognizerDelegate, A
         let msg: String
         switch language {
         case .he: msg = "נוספו \(points) נקודות ל\(teamName)"
-        case .ru: msg = "Добавлено \(points) очков команде \(teamName)"
+        case .ru: msg = "Добавлено \(points) очков: \(teamName)"
         case .en: msg = "Added \(points) points to \(teamName)"
         }
         speak(msg)
@@ -650,7 +676,7 @@ class DominoViewModel: NSObject, ObservableObject, SFSpeechRecognizerDelegate, A
         let msg: String
         switch language {
         case .he: msg = "ניצחון ל\(winner)!"
-        case .ru: msg = "Победа команды \(winner)!"
+        case .ru: msg = "Победа: \(winner)!"
         case .en: msg = "Victory for \(winner)!"
         }
         speak(msg)
@@ -659,8 +685,9 @@ class DominoViewModel: NSObject, ObservableObject, SFSpeechRecognizerDelegate, A
     func undoLast() {
         guard let last = history.first else { return }
         history.removeFirst()
-        if last.teamName == nameA { scoreA = max(0, scoreA - last.points) }
-        else { scoreB = max(0, scoreB - last.points) }
+        if last.teamIndex >= 0 && last.teamIndex < 4 {
+            scores[last.teamIndex] = max(0, scores[last.teamIndex] - last.points)
+        }
         
         let msg: String
         switch language {
@@ -672,8 +699,7 @@ class DominoViewModel: NSObject, ObservableObject, SFSpeechRecognizerDelegate, A
     }
     
     func resetCurrentGame() {
-        scoreA = 0
-        scoreB = 0
+        scores = [0, 0, 0, 0]
         history.removeAll()
     }
     
@@ -723,12 +749,10 @@ class DominoViewModel: NSObject, ObservableObject, SFSpeechRecognizerDelegate, A
     // שמירה וטעינה
     private func saveData() {
         let d = UserDefaults.standard
-        d.set(nameA, forKey: "dv_nameA")
-        d.set(nameB, forKey: "dv_nameB")
-        d.set(scoreA, forKey: "dv_scoreA")
-        d.set(scoreB, forKey: "dv_scoreB")
-        d.set(seriesA, forKey: "dv_seriesA")
-        d.set(seriesB, forKey: "dv_seriesB")
+        d.set(playerCount, forKey: "dv_pCount")
+        d.set(names, forKey: "dv_namesArr")
+        d.set(scores, forKey: "dv_scoresArr")
+        d.set(series, forKey: "dv_seriesArr")
         d.set(targetScore, forKey: "dv_target")
         d.set(voiceFeedback, forKey: "dv_voice")
         d.set(speechVolume, forKey: "dv_vol")
@@ -740,7 +764,7 @@ class DominoViewModel: NSObject, ObservableObject, SFSpeechRecognizerDelegate, A
         d.set(isDarkMode, forKey: "dv_dark")
         d.set(useCustomBgColor, forKey: "dv_useCustomBg")
         if let encoded = try? JSONEncoder().encode(history) {
-            d.set(encoded, forKey: "dv_history")
+            d.set(encoded, forKey: "dv_history_v2")
         }
     }
     
@@ -756,15 +780,12 @@ class DominoViewModel: NSObject, ObservableObject, SFSpeechRecognizerDelegate, A
     
     private func loadData() {
         let d = UserDefaults.standard
-        if let v = d.string(forKey: "dv_nameA") { nameA = v }
-        if let v = d.string(forKey: "dv_nameB") { nameB = v }
-        if let arr = d.stringArray(forKey: "dv_presets"), !arr.isEmpty {
-            savedTeamPresets = arr
-        }
-        scoreA = d.integer(forKey: "dv_scoreA")
-        scoreB = d.integer(forKey: "dv_scoreB")
-        seriesA = d.integer(forKey: "dv_seriesA")
-        seriesB = d.integer(forKey: "dv_seriesB")
+        let savedCount = d.integer(forKey: "dv_pCount")
+        if [2, 3, 4].contains(savedCount) { playerCount = savedCount }
+        if let arrNames = d.stringArray(forKey: "dv_namesArr"), arrNames.count == 4 { names = arrNames }
+        if let arrScores = d.array(forKey: "dv_scoresArr") as? [Int], arrScores.count == 4 { scores = arrScores }
+        if let arrSeries = d.array(forKey: "dv_seriesArr") as? [Int], arrSeries.count == 4 { series = arrSeries }
+        if let arr = d.stringArray(forKey: "dv_presets"), !arr.isEmpty { savedTeamPresets = arr }
         if d.object(forKey: "dv_target") != nil { targetScore = d.integer(forKey: "dv_target") }
         if d.object(forKey: "dv_voice") != nil { voiceFeedback = d.bool(forKey: "dv_voice") }
         if d.object(forKey: "dv_vol") != nil { speechVolume = d.float(forKey: "dv_vol") }
@@ -775,7 +796,7 @@ class DominoViewModel: NSObject, ObservableObject, SFSpeechRecognizerDelegate, A
         if let w = d.string(forKey: "dv_wakeWord") { wakeWord = w }
         if d.object(forKey: "dv_dark") != nil { isDarkMode = d.bool(forKey: "dv_dark") }
         if d.object(forKey: "dv_useCustomBg") != nil { useCustomBgColor = d.bool(forKey: "dv_useCustomBg") }
-        if let data = d.data(forKey: "dv_history"),
+        if let data = d.data(forKey: "dv_history_v2"),
            let decoded = try? JSONDecoder().decode([ScoreEntry].self, from: data) {
             history = decoded
         }
@@ -798,7 +819,7 @@ struct ContentView: View {
     @State private var showSettings = false
     @State private var newPresetName = ""
     @State private var newCmdPhrase = ""
-    @State private var newCmdAction = "addA"
+    @State private var newCmdAction = "add0"
     @State private var newCmdPoints = 10
     
     let quickPointsList = [5, 10, 15, 20, 25, 30, 35, 40]
@@ -831,11 +852,16 @@ struct ContentView: View {
         }
     }
     
+    // --- תצוגת מסך מלא (מותאמת אוטומטית ל-2, 3 או 4 משתתפים) ---
     var fullScreenGameView: some View {
         GeometryReader { geo in
             let isLandscape = geo.size.width > geo.size.height
+            let gridColumns = (vm.playerCount == 2)
+                ? (isLandscape ? [GridItem(.flexible()), GridItem(.flexible())] : [GridItem(.flexible())])
+                : [GridItem(.flexible()), GridItem(.flexible())]
             
-            VStack(spacing: 10) {
+            VStack(spacing: 8) {
+                // שורה עליונה קומפקטית עם כפתורים קטנים
                 HStack(spacing: 8) {
                     Button(action: {
                         withAnimation { vm.isFullScreenGame = false }
@@ -870,72 +896,71 @@ struct ContentView: View {
                             .cornerRadius(8)
                     }
                 }
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 12)
                 .padding(.top, 4)
                 
-                if isLandscape {
-                    HStack(spacing: 16) {
-                        fullScreenTeamBox(name: vm.nameA, score: vm.scoreA, color: vm.colorA, teamKey: "A")
-                        fullScreenTeamBox(name: vm.nameB, score: vm.scoreB, color: vm.colorB, teamKey: "B")
+                LazyVGrid(columns: gridColumns, spacing: 10) {
+                    ForEach(0..<vm.playerCount, id: \.self) { idx in
+                        fullScreenTeamBox(index: idx)
+                            .frame(height: vm.playerCount == 2
+                                   ? (isLandscape ? geo.size.height - 56 : (geo.size.height - 66) / 2)
+                                   : (geo.size.height - 66) / 2)
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 10)
-                } else {
-                    VStack(spacing: 16) {
-                        fullScreenTeamBox(name: vm.nameA, score: vm.scoreA, color: vm.colorA, teamKey: "A")
-                        fullScreenTeamBox(name: vm.nameB, score: vm.scoreB, color: vm.colorB, teamKey: "B")
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 12)
                 }
+                .padding(.horizontal, 12)
+                .padding(.bottom, 8)
             }
         }
     }
     
-    func fullScreenTeamBox(name: String, score: Int, color: Color, teamKey: String) -> some View {
-        VStack(spacing: 8) {
-            Text(name)
-                .font(.system(size: 32, weight: .bold))
+    func fullScreenTeamBox(index: Int) -> some View {
+        let color = vm.teamColors[index]
+        let isCompact = vm.playerCount >= 3
+        return VStack(spacing: 4) {
+            Text(vm.names[index])
+                .font(.system(size: isCompact ? 22 : 30, weight: .bold))
                 .foregroundColor(.primary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
             
-            Spacer()
+            Spacer(minLength: 2)
             
-            Text("\(score)")
-                .font(.system(size: 98, weight: .black, design: .rounded))
+            Text("\(vm.scores[index])")
+                .font(.system(size: isCompact ? 64 : 92, weight: .black, design: .rounded))
                 .foregroundColor(color)
                 .minimumScaleFactor(0.5)
             
-            Spacer()
+            Spacer(minLength: 2)
             
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 5) {
                 ForEach(quickPointsList, id: \.self) { pts in
                     Button("+\(pts)") {
-                        vm.addScore(team: teamKey, rawPoints: pts)
+                        vm.addScore(index: index, rawPoints: pts)
                     }
-                    .font(.headline.bold())
+                    .font(isCompact ? .caption.bold() : .subheadline.bold())
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 10)
+                    .padding(.vertical, isCompact ? 6 : 9)
                     .background(color.opacity(0.22))
                     .foregroundColor(.primary)
-                    .cornerRadius(10)
+                    .cornerRadius(8)
                 }
             }
         }
-        .padding(14)
+        .padding(isCompact ? 10 : 14)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(UIColor.secondarySystemBackground).opacity(0.9))
-        .cornerRadius(22)
+        .cornerRadius(18)
         .overlay(
-            RoundedRectangle(cornerRadius: 22)
-                .stroke(color, lineWidth: 3)
+            RoundedRectangle(cornerRadius: 18)
+                .stroke(color, lineWidth: 2.5)
         )
     }
     
+    // --- תצוגה ראשית רגילה ---
     var mainSetupAndGameView: some View {
         GeometryReader { geo in
             let isLandscape = geo.size.width > geo.size.height
+            let cardsGrid = [GridItem(.flexible()), GridItem(.flexible())]
             
             NavigationView {
                 ZStack {
@@ -947,12 +972,13 @@ struct ContentView: View {
                                 VStack(spacing: 12) {
                                     startFullScreenButton
                                     seriesHeader
-                                    HStack(spacing: 10) {
-                                        teamCard(name: $vm.nameA, score: vm.scoreA, color: vm.colorA, teamKey: "A")
-                                        teamCard(name: $vm.nameB, score: vm.scoreB, color: vm.colorB, teamKey: "B")
+                                    LazyVGrid(columns: cardsGrid, spacing: 10) {
+                                        ForEach(0..<vm.playerCount, id: \.self) { idx in
+                                            teamCard(index: idx)
+                                        }
                                     }
                                 }
-                                .frame(width: geo.size.width * 0.56)
+                                .frame(width: geo.size.width * 0.58)
                                 
                                 VStack(spacing: 12) {
                                     voiceControlCard
@@ -965,9 +991,10 @@ struct ContentView: View {
                             VStack(spacing: 14) {
                                 startFullScreenButton
                                 seriesHeader
-                                HStack(spacing: 12) {
-                                    teamCard(name: $vm.nameA, score: vm.scoreA, color: vm.colorA, teamKey: "A")
-                                    teamCard(name: $vm.nameB, score: vm.scoreB, color: vm.colorB, teamKey: "B")
+                                LazyVGrid(columns: cardsGrid, spacing: 10) {
+                                    ForEach(0..<vm.playerCount, id: \.self) { idx in
+                                        teamCard(index: idx)
+                                    }
                                 }
                                 voiceControlCard
                                 actionButtonsRow
@@ -1017,9 +1044,10 @@ struct ContentView: View {
     }
     
     var seriesHeader: some View {
-        HStack {
-            Text("\(vm.tr("series")): \(vm.seriesA) - \(vm.seriesB)")
-                .font(.headline)
+        let seriesText = (0..<vm.playerCount).map { "\(vm.series[$0])" }.joined(separator: " - ")
+        return HStack {
+            Text("\(vm.tr("series")): \(seriesText)")
+                .font(.subheadline.bold())
             Spacer()
             Button(action: { vm.readCurrentScore() }) {
                 Label(vm.tr("readScore"), systemImage: "speaker.wave.2.fill")
@@ -1029,7 +1057,7 @@ struct ContentView: View {
                     .cornerRadius(8)
             }
             Button(vm.tr("resetSeries")) {
-                vm.seriesA = 0; vm.seriesB = 0
+                vm.series = [0, 0, 0, 0]
             }
             .font(.caption)
             .padding(6)
@@ -1041,13 +1069,16 @@ struct ContentView: View {
         .cornerRadius(14)
     }
     
-    func teamCard(name: Binding<String>, score: Int, color: Color, teamKey: String) -> some View {
+    func teamCard(index: Int) -> some View {
+        let score = vm.scores[index]
+        let color = vm.teamColors[index]
         let isGamePoint = (vm.targetScore - score) <= 20 && score < vm.targetScore
+        
         return VStack(spacing: 8) {
             HStack(spacing: 4) {
-                TextField(vm.tr("teamPlaceholder"), text: name)
+                TextField(vm.tr("teamPlaceholder"), text: $vm.names[index])
                     .multilineTextAlignment(.center)
-                    .font(.headline)
+                    .font(.subheadline.bold())
                     .padding(6)
                     .background(Color.gray.opacity(0.18))
                     .cornerRadius(8)
@@ -1055,35 +1086,35 @@ struct ContentView: View {
                 Menu {
                     ForEach(vm.savedTeamPresets, id: \.self) { preset in
                         Button(preset) {
-                            name.wrappedValue = preset
+                            vm.names[index] = preset
                         }
                     }
                 } label: {
                     Image(systemName: "list.bullet.circle.fill")
                         .font(.title3)
                         .foregroundColor(color)
-                        .padding(4)
+                        .padding(2)
                 }
             }
             
             Text("\(score)")
-                .font(.system(size: 46, weight: .heavy))
+                .font(.system(size: 42, weight: .heavy))
                 .foregroundColor(color)
             
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 6) {
                 ForEach(quickPointsList, id: \.self) { pts in
                     Button("+\(pts)") {
-                        vm.addScore(team: teamKey, rawPoints: pts)
+                        vm.addScore(index: index, rawPoints: pts)
                     }
-                    .font(.subheadline.bold())
+                    .font(.caption.bold())
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
+                    .padding(.vertical, 7)
                     .background(Color.gray.opacity(0.2))
                     .cornerRadius(8)
                 }
             }
         }
-        .padding(12)
+        .padding(10)
         .background(Color(UIColor.secondarySystemBackground).opacity(0.9))
         .cornerRadius(16)
         .overlay(
@@ -1170,6 +1201,16 @@ struct ContentView: View {
     var settingsSheet: some View {
         NavigationView {
             Form {
+                // בחירת מצב משחק: 2 / 3 / 4 משתתפים
+                Section(header: Text(vm.tr("secMode"))) {
+                    Picker(vm.tr("secMode"), selection: $vm.playerCount) {
+                        Text(vm.tr("mode2")).tag(2)
+                        Text(vm.tr("mode3")).tag(3)
+                        Text(vm.tr("mode4")).tag(4)
+                    }
+                    .pickerStyle(.segmented)
+                }
+                
                 Section(header: Text(vm.tr("secLang"))) {
                     Picker(vm.tr("secLang"), selection: $vm.language) {
                         ForEach(AppLanguage.allCases) { lang in
@@ -1204,8 +1245,9 @@ struct ContentView: View {
                     if vm.useCustomBgColor {
                         ColorPicker(vm.tr("pickBgColor"), selection: $vm.customBgColor)
                     }
-                    ColorPicker(vm.tr("pickColorA"), selection: $vm.colorA)
-                    ColorPicker(vm.tr("pickColorB"), selection: $vm.colorB)
+                    ForEach(0..<vm.playerCount, id: \.self) { idx in
+                        ColorPicker("\(vm.tr("pickColor")) \(idx + 1) (\(vm.names[idx]))", selection: $vm.teamColors[idx])
+                    }
                 }
                 
                 Section(header: Text(vm.tr("secAudio"))) {
@@ -1238,13 +1280,14 @@ struct ContentView: View {
                 Section(header: Text(vm.tr("secCustomCmd"))) {
                     TextField(vm.tr("cmdPhrase"), text: $newCmdPhrase)
                     Picker(vm.tr("cmdAction"), selection: $newCmdAction) {
-                        Text("+ \(vm.nameA)").tag("addA")
-                        Text("+ \(vm.nameB)").tag("addB")
+                        ForEach(0..<vm.playerCount, id: \.self) { idx in
+                            Text("+ \(vm.names[idx])").tag("add\(idx)")
+                        }
                         Text(vm.tr("readScore")).tag("readScore")
                         Text(vm.tr("undo")).tag("undo")
                         Text(vm.tr("newGame")).tag("reset")
                     }
-                    if newCmdAction == "addA" || newCmdAction == "addB" {
+                    if newCmdAction.hasPrefix("add") {
                         Stepper("+\(newCmdPoints)", value: $newCmdPoints, in: 5...100, step: 5)
                     }
                     Button(vm.tr("cmdAddBtn")) {
