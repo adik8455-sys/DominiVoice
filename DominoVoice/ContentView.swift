@@ -74,6 +74,9 @@ class DominoViewModel: NSObject, ObservableObject, SFSpeechRecognizerDelegate, A
     
     @Published var nameA: String = "זוג א׳" { didSet { saveData() } }
     @Published var nameB: String = "זוג ב׳" { didSet { saveData() } }
+    @Published var savedTeamPresets: [String] = ["זוג א׳", "זוג ב׳", "ראשון ושלישי", "שני ורביעי"] {
+        didSet { savePresets() }
+    }
     @Published var scoreA: Int = 0 { didSet { saveData() } }
     @Published var scoreB: Int = 0 { didSet { saveData() } }
     @Published var seriesA: Int = 0 { didSet { saveData() } }
@@ -87,6 +90,7 @@ class DominoViewModel: NSObject, ObservableObject, SFSpeechRecognizerDelegate, A
     @Published var targetScore: Int = 180 { didSet { saveData() } }
     @Published var voiceFeedback: Bool = true { didSet { saveData() } }
     @Published var speechVolume: Float = 1.0 { didSet { saveData() } }
+    @Published var duckMusicOnSpeak: Bool = true { didSet { saveData() } }
     @Published var roundToFive: Bool = true { didSet { saveData() } }
     @Published var announceEvery50: Bool = true { didSet { saveData() } }
     @Published var requireWakeWord: Bool = false { didSet { saveData() } }
@@ -137,7 +141,7 @@ class DominoViewModel: NSObject, ObservableObject, SFSpeechRecognizerDelegate, A
             case "resetSeries": return "אפס סדרה"
             case "readScore": return "הקרא ניקוד"
             case "startGameFull": return "התחל משחק (מסך מלא)"
-            case "exitFull": return "צא ממסך מלא"
+            case "exitFull": return "יציאה"
             case "startListen": return "הפעל האזנה קולית"
             case "stopListen": return "האזנה פעילה (לחץ להשהיה)"
             case "tapMic": return "לחץ להפעלת מיקרופון..."
@@ -149,9 +153,14 @@ class DominoViewModel: NSObject, ObservableObject, SFSpeechRecognizerDelegate, A
             case "close": return "סגור"
             case "winTitle": return "🏆 ניצחון!"
             case "teamPlaceholder": return "שם קבוצה"
+            case "choosePreset": return "בחר מהרשימה"
+            case "secPresets": return "רשימת שמות קבוצות שמורה"
+            case "presetPlaceholder": return "הוסף שם קבוצה/זוג..."
+            case "addPresetBtn": return "➕ הוסף לרשימה"
             case "secLang": return "שפה / Язык / Language"
             case "secAudio": return "ווליום ושמע"
             case "voiceToggle": return "הקראה קולית ברמקול"
+            case "duckToggle": return "הנמך מוזיקה (YouTube) בזמן הקראה"
             case "speechVol": return "עוצמת הקראה"
             case "sysVol": return "עוצמת מוזיקה במכשיר (YouTube)"
             case "testSpeaker": return "🔊 בדוק רמקול עכשיו"
@@ -178,9 +187,9 @@ class DominoViewModel: NSObject, ObservableObject, SFSpeechRecognizerDelegate, A
             case "title": return "🎲 Домино Голос"
             case "series": return "🏆 Счёт вечера"
             case "resetSeries": return "Сброс серии"
-            case "readScore": return "Озвучить счёт"
+            case "readScore": return "Счёт"
             case "startGameFull": return "Начать игру (Полный экран)"
-            case "exitFull": return "Выйти из полного экрана"
+            case "exitFull": return "Выход"
             case "startListen": return "Включить микрофон"
             case "stopListen": return "Слушаю (нажмите для паузы)"
             case "tapMic": return "Нажмите для голосового ввода..."
@@ -192,9 +201,14 @@ class DominoViewModel: NSObject, ObservableObject, SFSpeechRecognizerDelegate, A
             case "close": return "Закрыть"
             case "winTitle": return "🏆 Победа!"
             case "teamPlaceholder": return "Название команды"
+            case "choosePreset": return "Выбрать из списка"
+            case "secPresets": return "Сохранённые названия команд"
+            case "presetPlaceholder": return "Новое название команды..."
+            case "addPresetBtn": return "➕ Добавить в список"
             case "secLang": return "Язык / Language / שפה"
             case "secAudio": return "Звук и громкость"
             case "voiceToggle": return "Голосовая озвучка"
+            case "duckToggle": return "Приглушать музыку (YouTube) при речи"
             case "speechVol": return "Громкость речи"
             case "sysVol": return "Громкость музыки (YouTube)"
             case "testSpeaker": return "🔊 Проверить динамик"
@@ -223,7 +237,7 @@ class DominoViewModel: NSObject, ObservableObject, SFSpeechRecognizerDelegate, A
             case "resetSeries": return "Reset Series"
             case "readScore": return "Read Score"
             case "startGameFull": return "Start Game (Full Screen)"
-            case "exitFull": return "Exit Full Screen"
+            case "exitFull": return "Exit"
             case "startListen": return "Start Voice Listening"
             case "stopListen": return "Listening Active (Tap to Pause)"
             case "tapMic": return "Tap to start microphone..."
@@ -235,9 +249,14 @@ class DominoViewModel: NSObject, ObservableObject, SFSpeechRecognizerDelegate, A
             case "close": return "Close"
             case "winTitle": return "🏆 Victory!"
             case "teamPlaceholder": return "Team Name"
+            case "choosePreset": return "Choose preset"
+            case "secPresets": return "Saved Team Name Presets"
+            case "presetPlaceholder": return "Add team/pair name..."
+            case "addPresetBtn": return "➕ Add to List"
             case "secLang": return "Language / שפה / Язык"
             case "secAudio": return "Volume & Audio"
             case "voiceToggle": return "Voice Feedback"
+            case "duckToggle": return "Lower Music (YouTube) While Speaking"
             case "speechVol": return "Speech Volume"
             case "sysVol": return "Device Music Volume (YouTube)"
             case "testSpeaker": return "🔊 Test Speaker Now"
@@ -271,10 +290,14 @@ class DominoViewModel: NSObject, ObservableObject, SFSpeechRecognizerDelegate, A
         let session = AVAudioSession.sharedInstance()
         do {
             if forSpeaking {
-                try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+                let opts: AVAudioSession.CategoryOptions = duckMusicOnSpeak ? [.duckOthers] : [.mixWithOthers]
+                try session.setCategory(.playback, mode: .spokenAudio, options: opts)
                 try session.setActive(true)
             } else {
-                try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .duckOthers, .allowBluetooth])
+                let opts: AVAudioSession.CategoryOptions = duckMusicOnSpeak
+                    ? [.defaultToSpeaker, .duckOthers, .allowBluetooth]
+                    : [.defaultToSpeaker, .mixWithOthers, .allowBluetooth]
+                try session.setCategory(.playAndRecord, mode: .default, options: opts)
                 try session.setActive(true, options: .notifyOthersOnDeactivation)
                 try session.overrideOutputAudioPort(.speaker)
             }
@@ -513,22 +536,22 @@ class DominoViewModel: NSObject, ObservableObject, SFSpeechRecognizerDelegate, A
         var team: String? = nil
         let nA = nameA.lowercased().replacingOccurrences(of: "׳", with: "").replacingOccurrences(of: "'", with: "")
         let nB = nameB.lowercased().replacingOccurrences(of: "׳", with: "").replacingOccurrences(of: "'", with: "")
-        let wordsA = nA.components(separatedBy: .whitespaces).filter { $0.count >= 2 }
-        let wordsB = nB.components(separatedBy: .whitespaces).filter { $0.count >= 2 }
+        let wordsA = nA.components(separatedBy: .whitespaces).filter { $0.count >= 2 && $0 != "ושלישי" && $0 != "ורביעי" }
+        let wordsB = nB.components(separatedBy: .whitespaces).filter { $0.count >= 2 && $0 != "ושלישי" && $0 != "ורביעי" }
         
         let triggersA = ["זוג א", "זוג אלף", "זוג 1", "זוג אחד", "קבוצה א", "קבוצה 1", "ראשון",
                          "команда а", "команда 1", "первая", "первые",
                          "team a", "team 1", "team one", "first"]
-        let triggersB = ["זוג ב", "זוג בית", "זוג 2", "זוג שתיים", "קבוצה ב", "קבוצה 2", "שני", "שלישי",
+        let triggersB = ["זוג ב", "זוג בית", "זוג 2", "זוג שתיים", "קבוצה ב", "קבוצה 2", "שני", "רביעי",
                          "команда б", "команда 2", "вторая", "вторые",
                          "team b", "team 2", "team two", "second"]
         
-        if triggersA.contains(where: { text.contains($0) }) ||
-           (!nA.isEmpty && text.contains(nA)) ||
+        if (!nA.isEmpty && text.contains(nA)) ||
+           triggersA.contains(where: { text.contains($0) }) ||
            wordsA.contains(where: { text.contains($0) }) {
             team = "A"
-        } else if triggersB.contains(where: { text.contains($0) }) ||
-                  (!nB.isEmpty && text.contains(nB)) ||
+        } else if (!nB.isEmpty && text.contains(nB)) ||
+                  triggersB.contains(where: { text.contains($0) }) ||
                   wordsB.contains(where: { text.contains($0) }) {
             team = "B"
         }
@@ -572,7 +595,6 @@ class DominoViewModel: NSObject, ObservableObject, SFSpeechRecognizerDelegate, A
         history.insert(ScoreEntry(teamName: tName, points: finalPts, note: note), at: 0)
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         
-        // בדיקת ניצחון
         if scoreA >= targetScore || scoreB >= targetScore {
             winnerName = (scoreA >= targetScore) ? nameA : nameB
             if scoreA >= targetScore { seriesA += 1 } else { seriesB += 1 }
@@ -581,7 +603,6 @@ class DominoViewModel: NSObject, ObservableObject, SFSpeechRecognizerDelegate, A
             return
         }
         
-        // בדיקה האם הקבוצה חצתה מדרגה של 50 נקודות (50, 100, 150...)
         let prevBracket = prevScore / 50
         let newBracket = newScore / 50
         if announceEvery50 && newBracket > prevBracket {
@@ -679,7 +700,7 @@ class DominoViewModel: NSObject, ObservableObject, SFSpeechRecognizerDelegate, A
         synthesizer.speak(utterance)
     }
     
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechSyntterance) {
         DispatchQueue.main.async {
             self.isSpeakingNow = false
             if self.shouldResumeAfterSpeak {
@@ -693,7 +714,7 @@ class DominoViewModel: NSObject, ObservableObject, SFSpeechRecognizerDelegate, A
         }
     }
     
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechSynthesizer) {
         DispatchQueue.main.async {
             self.isSpeakingNow = false
         }
@@ -711,6 +732,7 @@ class DominoViewModel: NSObject, ObservableObject, SFSpeechRecognizerDelegate, A
         d.set(targetScore, forKey: "dv_target")
         d.set(voiceFeedback, forKey: "dv_voice")
         d.set(speechVolume, forKey: "dv_vol")
+        d.set(duckMusicOnSpeak, forKey: "dv_duck")
         d.set(roundToFive, forKey: "dv_round5")
         d.set(announceEvery50, forKey: "dv_ann50")
         d.set(requireWakeWord, forKey: "dv_reqWake")
@@ -720,6 +742,10 @@ class DominoViewModel: NSObject, ObservableObject, SFSpeechRecognizerDelegate, A
         if let encoded = try? JSONEncoder().encode(history) {
             d.set(encoded, forKey: "dv_history")
         }
+    }
+    
+    private func savePresets() {
+        UserDefaults.standard.set(savedTeamPresets, forKey: "dv_presets")
     }
     
     private func saveCustomCommands() {
@@ -732,6 +758,9 @@ class DominoViewModel: NSObject, ObservableObject, SFSpeechRecognizerDelegate, A
         let d = UserDefaults.standard
         if let v = d.string(forKey: "dv_nameA") { nameA = v }
         if let v = d.string(forKey: "dv_nameB") { nameB = v }
+        if let arr = d.stringArray(forKey: "dv_presets"), !arr.isEmpty {
+            savedTeamPresets = arr
+        }
         scoreA = d.integer(forKey: "dv_scoreA")
         scoreB = d.integer(forKey: "dv_scoreB")
         seriesA = d.integer(forKey: "dv_seriesA")
@@ -739,6 +768,7 @@ class DominoViewModel: NSObject, ObservableObject, SFSpeechRecognizerDelegate, A
         if d.object(forKey: "dv_target") != nil { targetScore = d.integer(forKey: "dv_target") }
         if d.object(forKey: "dv_voice") != nil { voiceFeedback = d.bool(forKey: "dv_voice") }
         if d.object(forKey: "dv_vol") != nil { speechVolume = d.float(forKey: "dv_vol") }
+        if d.object(forKey: "dv_duck") != nil { duckMusicOnSpeak = d.bool(forKey: "dv_duck") }
         if d.object(forKey: "dv_round5") != nil { roundToFive = d.bool(forKey: "dv_round5") }
         if d.object(forKey: "dv_ann50") != nil { announceEvery50 = d.bool(forKey: "dv_ann50") }
         if d.object(forKey: "dv_reqWake") != nil { requireWakeWord = d.bool(forKey: "dv_reqWake") }
@@ -766,11 +796,11 @@ struct SystemVolumeSlider: UIViewRepresentable {
 struct ContentView: View {
     @StateObject private var vm = DominoViewModel()
     @State private var showSettings = false
+    @State private var newPresetName = ""
     @State private var newCmdPhrase = ""
     @State private var newCmdAction = "addA"
     @State private var newCmdPoints = 10
     
-    // כל הכפולות של 5 מ-5 עד 40
     let quickPointsList = [5, 10, 15, 20, 25, 30, 35, 40]
     
     var activeBackgroundColor: Color {
@@ -801,73 +831,72 @@ struct ContentView: View {
         }
     }
     
-    // --- תצוגת מסך מלא נקי (התחל משחק) ---
+    // --- תצוגת מסך מלא נקי עם כפתורים עליונים קטנים ---
     var fullScreenGameView: some View {
         GeometryReader { geo in
             let isLandscape = geo.size.width > geo.size.height
             
-            VStack(spacing: 16) {
-                // שורה עליונה: יציאה ממסך גדול + הקראת מצב ניקוד
-                HStack(spacing: 12) {
+            VStack(spacing: 10) {
+                // שורה עליונה קומפקטית עם כפתורים קטנים וטקסט קטן
+                HStack(spacing: 8) {
                     Button(action: {
                         withAnimation { vm.isFullScreenGame = false }
                     }) {
                         Label(vm.tr("exitFull"), systemImage: "arrow.down.right.and.arrow.up.left")
-                            .font(.subheadline.bold())
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 10)
-                            .background(Color.gray.opacity(0.3))
+                            .font(.caption.bold())
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(Color.gray.opacity(0.28))
                             .foregroundColor(.primary)
-                            .cornerRadius(12)
+                            .cornerRadius(8)
                     }
                     
                     Spacer()
                     
-                    // כפתור מיקרופון מהיר גם במסך מלא
                     Button(action: { vm.toggleListening() }) {
                         Image(systemName: vm.isListening ? "mic.fill" : "mic.slash.fill")
-                            .font(.title3)
-                            .padding(10)
-                            .background(vm.isListening ? Color.green : Color.gray.opacity(0.3))
+                            .font(.caption.bold())
+                            .padding(7)
+                            .background(vm.isListening ? Color.green : Color.gray.opacity(0.28))
                             .foregroundColor(.white)
                             .clipShape(Circle())
                     }
                     
                     Button(action: { vm.readCurrentScore() }) {
-                        Label(vm.tr("readScore"), systemImage: "speaker.wave.3.fill")
-                            .font(.headline)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 10)
+                        Label(vm.tr("readScore"), systemImage: "speaker.wave.2.fill")
+                            .font(.caption.bold())
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
                             .background(Color.blue)
                             .foregroundColor(.white)
-                            .cornerRadius(12)
+                            .cornerRadius(8)
                     }
                 }
-                .padding(.horizontal)
-                .padding(.top, 8)
+                .padding(.horizontal, 14)
+                .padding(.top, 4)
                 
-                // כרטיסי קבוצות ענקיים על כל המסך
+                // כרטיסי קבוצות ענקיים על כל שאר המסך
                 if isLandscape {
-                    HStack(spacing: 20) {
+                    HStack(spacing: 16) {
                         fullScreenTeamBox(name: vm.nameA, score: vm.scoreA, color: vm.colorA, teamKey: "A")
                         fullScreenTeamBox(name: vm.nameB, score: vm.scoreB, color: vm.colorB, teamKey: "B")
                     }
-                    .padding(.horizontal)
-                    .padding(.bottom, 12)
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 10)
                 } else {
-                    VStack(spacing: 20) {
+                    VStack(spacing: 16) {
                         fullScreenTeamBox(name: vm.nameA, score: vm.scoreA, color: vm.colorA, teamKey: "A")
                         fullScreenTeamBox(name: vm.nameB, score: vm.scoreB, color: vm.colorB, teamKey: "B")
                     }
-                    .padding(.horizontal)
-                    .padding(.bottom, 16)
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 12)
                 }
             }
         }
     }
     
     func fullScreenTeamBox(name: String, score: Int, color: Color, teamKey: String) -> some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 8) {
             Text(name)
                 .font(.system(size: 32, weight: .bold))
                 .foregroundColor(.primary)
@@ -877,13 +906,12 @@ struct ContentView: View {
             Spacer()
             
             Text("\(score)")
-                .font(.system(size: 96, weight: .black, design: .rounded))
+                .font(.system(size: 98, weight: .black, design: .rounded))
                 .foregroundColor(color)
                 .minimumScaleFactor(0.5)
             
             Spacer()
             
-            // כפתורי הוספה מהירים בכפולות של 5 עד 40 גם במסך מלא
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
                 ForEach(quickPointsList, id: \.self) { pts in
                     Button("+\(pts)") {
@@ -898,12 +926,12 @@ struct ContentView: View {
                 }
             }
         }
-        .padding(16)
+        .padding(14)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(UIColor.secondarySystemBackground).opacity(0.9))
-        .cornerRadius(24)
+        .cornerRadius(22)
         .overlay(
-            RoundedRectangle(cornerRadius: 24)
+            RoundedRectangle(cornerRadius: 22)
                 .stroke(color, lineWidth: 3)
         )
     }
@@ -1020,18 +1048,33 @@ struct ContentView: View {
     func teamCard(name: Binding<String>, score: Int, color: Color, teamKey: String) -> some View {
         let isGamePoint = (vm.targetScore - score) <= 20 && score < vm.targetScore
         return VStack(spacing: 8) {
-            TextField(vm.tr("teamPlaceholder"), text: name)
-                .multilineTextAlignment(.center)
-                .font(.headline)
-                .padding(6)
-                .background(Color.gray.opacity(0.18))
-                .cornerRadius(8)
+            // שורת שם קבוצה + כפתור בחירה מהירה מרשימת השמות השמורים
+            HStack(spacing: 4) {
+                TextField(vm.tr("teamPlaceholder"), text: name)
+                    .multilineTextAlignment(.center)
+                    .font(.headline)
+                    .padding(6)
+                    .background(Color.gray.opacity(0.18))
+                    .cornerRadius(8)
+                
+                Menu {
+                    ForEach(vm.savedTeamPresets, id: \.self) { preset in
+                        Button(preset) {
+                            name.wrappedValue = preset
+                        }
+                    }
+                } label: {
+                    Image(systemName: "list.bullet.circle.fill")
+                        .font(.title3)
+                        .foregroundColor(color)
+                        .padding(4)
+                }
+            }
             
             Text("\(score)")
                 .font(.system(size: 46, weight: .heavy))
                 .foregroundColor(color)
             
-            // כפתורי הוספת נקודות בכפולות של 5 מ-5 עד 40 (8 כפתורים ב-2 עמודות או 4x2)
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 6) {
                 ForEach(quickPointsList, id: \.self) { pts in
                     Button("+\(pts)") {
@@ -1141,6 +1184,26 @@ struct ContentView: View {
                     .pickerStyle(.segmented)
                 }
                 
+                // ניהול רשימת שמות קבוצות קבועה לבחירה מהירה
+                Section(header: Text(vm.tr("secPresets"))) {
+                    HStack {
+                        TextField(vm.tr("presetPlaceholder"), text: $newPresetName)
+                        Button(vm.tr("addPresetBtn")) {
+                            let clean = newPresetName.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !clean.isEmpty, !vm.savedTeamPresets.contains(clean) else { return }
+                            vm.savedTeamPresets.append(clean)
+                            newPresetName = ""
+                        }
+                        .font(.caption.bold())
+                    }
+                    ForEach(vm.savedTeamPresets, id: \.self) { preset in
+                        Text(preset)
+                    }
+                    .onDelete { idx in
+                        vm.savedTeamPresets.remove(atOffsets: idx)
+                    }
+                }
+                
                 Section(header: Text(vm.tr("secColors"))) {
                     Toggle(vm.tr("darkMode"), isOn: $vm.isDarkMode)
                     Toggle(vm.tr("customBgToggle"), isOn: $vm.useCustomBgColor)
@@ -1153,6 +1216,7 @@ struct ContentView: View {
                 
                 Section(header: Text(vm.tr("secAudio"))) {
                     Toggle(vm.tr("voiceToggle"), isOn: $vm.voiceFeedback)
+                    Toggle(vm.tr("duckToggle"), isOn: $vm.duckMusicOnSpeak)
                     VStack(alignment: .leading) {
                         Text("\(vm.tr("speechVol")): \(Int(vm.speechVolume * 100))%")
                         Slider(value: $vm.speechVolume, in: 0.2...1.0, step: 0.1)
