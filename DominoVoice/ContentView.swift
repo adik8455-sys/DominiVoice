@@ -700,7 +700,7 @@ class DominoViewModel: NSObject, ObservableObject, SFSpeechRecognizerDelegate, A
         synthesizer.speak(utterance)
     }
     
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechSyntterance) {
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         DispatchQueue.main.async {
             self.isSpeakingNow = false
             if self.shouldResumeAfterSpeak {
@@ -831,13 +831,11 @@ struct ContentView: View {
         }
     }
     
-    // --- תצוגת מסך מלא נקי עם כפתורים עליונים קטנים ---
     var fullScreenGameView: some View {
         GeometryReader { geo in
             let isLandscape = geo.size.width > geo.size.height
             
             VStack(spacing: 10) {
-                // שורה עליונה קומפקטית עם כפתורים קטנים וטקסט קטן
                 HStack(spacing: 8) {
                     Button(action: {
                         withAnimation { vm.isFullScreenGame = false }
@@ -875,7 +873,6 @@ struct ContentView: View {
                 .padding(.horizontal, 14)
                 .padding(.top, 4)
                 
-                // כרטיסי קבוצות ענקיים על כל שאר המסך
                 if isLandscape {
                     HStack(spacing: 16) {
                         fullScreenTeamBox(name: vm.nameA, score: vm.scoreA, color: vm.colorA, teamKey: "A")
@@ -936,7 +933,6 @@ struct ContentView: View {
         )
     }
     
-    // --- תצוגה ראשית רגילה ---
     var mainSetupAndGameView: some View {
         GeometryReader { geo in
             let isLandscape = geo.size.width > geo.size.height
@@ -1048,7 +1044,6 @@ struct ContentView: View {
     func teamCard(name: Binding<String>, score: Int, color: Color, teamKey: String) -> some View {
         let isGamePoint = (vm.targetScore - score) <= 20 && score < vm.targetScore
         return VStack(spacing: 8) {
-            // שורת שם קבוצה + כפתור בחירה מהירה מרשימת השמות השמורים
             HStack(spacing: 4) {
                 TextField(vm.tr("teamPlaceholder"), text: name)
                     .multilineTextAlignment(.center)
@@ -1184,7 +1179,6 @@ struct ContentView: View {
                     .pickerStyle(.segmented)
                 }
                 
-                // ניהול רשימת שמות קבוצות קבועה לבחירה מהירה
                 Section(header: Text(vm.tr("secPresets"))) {
                     HStack {
                         TextField(vm.tr("presetPlaceholder"), text: $newPresetName)
