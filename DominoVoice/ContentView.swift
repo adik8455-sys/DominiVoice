@@ -1,35 +1,21 @@
 import SwiftUI
 import Speech
 import AVFoundation
+import AudioToolbox
 
-struct SavedSeries: Identifiable, Codable {
-    var id = UUID()
-    var title: String
-    var date: Date
-    var playerCount: Int
-    var names: [String]
-    var wins: [Int]
-    var totalPoints: [Int]
-    var currentScores: [Int]
-    var targetScore: Int
-}
-
-struct CustomVoiceCmd: Identifiable, Codable {
-    var id = UUID()
-    var phrase: String
-    var action: String
-}
-
-enum AppLang: String, CaseIterable {
-    case he, ru, en
-    var title: String {
+enum AppLanguage: String, CaseIterable, Identifiable {
+    case he = "he"
+    case ru = "ru"
+    case en = "en"
+    var id: String { rawValue }
+    var displayName: String {
         switch self {
         case .he: return "עברית"
         case .ru: return "Русский"
         case .en: return "English"
         }
     }
-    var locale: String {
+    var speechLocale: String {
         switch self {
         case .he: return "he-IL"
         case .ru: return "ru-RU"
@@ -39,1102 +25,978 @@ enum AppLang: String, CaseIterable {
     var isRTL: Bool { self == .he }
 }
 
-final class AudioEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
+enum VoiceStylePreset: String, CaseIterable, Identifiable {
+    case natural = "natural"
+    case energetic = "energetic"
+    case deepMale = "deepMale"
+    case softFemale = "softFemale"
+    case radioHost = "radioHost"
+    case fastPro = "fastPro"
+    case youngBright = "youngBright"
+    case classicCalm = "classicCalm"
+
+    var id: String { rawValue }
+
+    func title(lang: AppLanguage) -> String {
+        switch (self, lang) {
+        case (.natural, .he): return "טבעי ומאוזן (ברירת מחדל)"
+        case (.energetic, .he): return "שדרן ספורט נמרץ"
+        case (.deepMale, .he): return "קול גברי עמוק ובס"
+        case (.softFemale, .he): return "קול נשי רך ונעים"
+        case (.radioHost, .he): return "קריין רדיו סמכותי"
+        case (.fastPro, .he): return "מהיר וחד (קצב גבוה)"
+        case (.youngBright, .he): return "צעיר ובהיר"
+        case (.classicCalm, .he): return "רגוע ואיטי (ברור במיוחד)"
+
+        case (.natural, .ru): return "Естественный (По умолчанию)"
+        case (.energetic, .ru): return "Спортивный комментатор"
+        case (.deepMale, .ru): return "Глубокий мужской голос"
+        case (.softFemale, .ru): return "Мягкий женский голос"
+        case (.radioHost, .ru): return "Радиоведущий"
+        case (.fastPro, .ru): return "Быстрый и четкий"
+        case (.youngBright, .ru): return "Молодой и звонкий"
+        case (.classicCalm, .ru): return "Спокойный и медленный"
+
+        case (.natural, .en): return "Natural Balanced (Default)"
+        case (.energetic, .en): return "Energetic Sports Announcer"
+        case (.deepMale, .en): return "Deep Male Bass"
+        case (.softFemale, .en): return "Soft Warm Female"
+        case (.radioHost, .en): return "Authoritative Radio Host"
+        case (.fastPro, .en): return "Fast & Crisp"
+        case (.youngBright, .en): return "Young & Bright"
+        case (.classicCalm, .en): return "Calm & Slow"
+        }
+    }
+
+    var pitch: Float {
+        switch self {
+        case .natural: return 1.0
+        case .energetic: return 1.12
+        case .deepMale: return 0.78
+        case .softFemale: return 1.18
+        case .radioHost: return 0.88
+        case .fastPro: return 1.04
+        case .youngBright: return 1.25
+        case .classicCalm: return 0.95
+        }
+    }
+
+    var rate: Float {
+        switch self {
+        case .natural: return 0.49
+        case .energetic: return 0.54
+        case .deepMale: return 0.46
+        case .softFemale: return 0.48
+        case .radioHost: return 0.47
+        case .fastPro: return 0.57
+        case .youngBright: return 0.52
+        case .classicCalm: return 0.42
+        }
+    }
+}
+
+struct SavedSeriesRecord: Codable, Identifiable {
+    var id: UUID = UUID()
+    var title: String
+    var dateString: String
+    var playerCount: Int
+    var names: [String]
+    var scores: [Int]
+    var seriesWins: [Int]
+    var seriesTotalPoints: [Int]
+    var targetScore: Int
+    var starterIndex: Int
+}
+
+struct ScoreAction: Identifiable {
+    let id = UUID()
+    let playerIndex: Int
+    let points: Int
+    let prevScore: Int
+}
+
+extension Color {
+    init(hex: String) {
+        let clean = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+        var int: UInt64 = 0
+        Scanner(string: clean).scanHexInt64(&int)
+        let r, g, b: UInt64
+        switch clean.count {
+        case 6:
+            (r, g, b) = ((int >> 16) & 0xFF, (int >> 8) & 0xFF, int & 0xFF)
+        default:
+            (r, g, b) = (30, 136, 229)
+        }
+        self.init(.sRGB, red: Double(r) / 255, green: Double(g) / 255, blue: Double(b) / 255, opacity: 1)
+    }
+
+    func toHex() -> String {
+        let uiColor = UIColor(self)
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        uiColor.getRed(&r, green: &g, blue: &b, alpha: &a)
+        return String(format: "#%02X%02X%02X", Int(r * 255), Int(g * 255), Int(b * 255))
+    }
+}
+
+final class SpeechAndAudioManager: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
+    private let synthesizer = AVSpeechSynthesizer()
+    private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "he-IL"))
+    private var audioEngine: AVAudioEngine?
+    private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
+    private var recognitionTask: SFSpeechRecognitionTask?
+
     @Published var isListening = false
-    @Published var lastHeard = ""
-    @Published var voiceVol: Double = UserDefaults.standard.object(forKey: "dv_voiceVol") as? Double ?? 0.9
-    @Published var duckMusic: Bool = UserDefaults.standard.object(forKey: "dv_duckMusic") as? Bool ?? true
-    @Published var selectedVoiceId: String = UserDefaults.standard.string(forKey: "dv_voiceId") ?? ""
+    @Published var isSpeaking = false
+    @Published var lastTranscript = ""
     @Published var availableVoices: [AVSpeechSynthesisVoice] = []
-    
-    private let synth = AVSpeechSynthesizer()
-    private var recognizer: SFSpeechRecognizer?
-    private var req: SFSpeechAudioBufferRecognitionRequest?
-    private var task: SFSpeechRecognitionTask?
-    private let engine = AVAudioEngine()
-    private var tonePlayer: AVAudioPlayer?
-    private var wasListeningBeforeSpeak = false
-    var onCommand: ((String) -> Void)?
-    
+
+    var onVoiceCommand: ((String) -> Void)?
+    var duckOthersEnabled: Bool = true
+
     override init() {
         super.init()
-        synth.delegate = self
+        synthesizer.delegate = self
+        configurePlaybackSession(ducking: false)
+        reloadVoices(for: "he")
     }
-    
-    func refreshVoices(lang: AppLang) {
-        let prefix = String(lang.locale.prefix(2))
-        let list = AVSpeechSynthesisVoice.speechVoices().filter { $0.language.hasPrefix(prefix) }
-        availableVoices = list.sorted {
-            if $0.quality != $1.quality { return $0.quality.rawValue > $1.quality.rawValue }
-            return $0.name < $1.name
-        }
-        if !availableVoices.contains(where: { $0.identifier == selectedVoiceId }) {
-            selectedVoiceId = availableVoices.first?.identifier ?? ""
+
+    func reloadVoices(for langPrefix: String) {
+        let all = AVSpeechSynthesisVoice.speechVoices()
+        let matching = all.filter { $0.language.lowercased().hasPrefix(langPrefix.lowercased()) }
+        DispatchQueue.main.async {
+            self.availableVoices = matching.isEmpty ? all : matching
         }
     }
-    
-    func configureSession(recording: Bool, duck: Bool) {
-        let s = AVAudioSession.sharedInstance()
+
+    func configurePlaybackSession(ducking: Bool) {
+        let session = AVAudioSession.sharedInstance()
         do {
-            if recording {
+            if isListening {
                 var opts: AVAudioSession.CategoryOptions = [.defaultToSpeaker, .allowBluetooth, .mixWithOthers]
-                if duck { opts.insert(.duckOthers) }
-                try s.setCategory(.playAndRecord, mode: .default, options: opts)
+                if ducking && duckOthersEnabled { opts.insert(.duckOthers) }
+                try session.setCategory(.playAndRecord, mode: .measurement, options: opts)
             } else {
                 var opts: AVAudioSession.CategoryOptions = [.mixWithOthers]
-                if duck { opts.insert(.duckOthers) }
-                try s.setCategory(.playback, mode: .default, options: opts)
+                if ducking && duckOthersEnabled { opts.insert(.duckOthers) }
+                try session.setCategory(.playback, mode: .spokenAudio, options: opts)
             }
-            try s.setActive(true)
-        } catch {}
+            try session.setActive(true)
+        } catch {
+            print("Audio session error: \(error)")
+        }
     }
-    
-    func speak(_ text: String, lang: AppLang) {
+
+    func speak(_ text: String, lang: AppLanguage, volume: Float, voiceIdentifier: String, preset: VoiceStylePreset) {
         guard !text.isEmpty else { return }
-        if isListening {
-            wasListeningBeforeSpeak = true
-            stopListening(keepFlag: true)
+        if synthesizer.isSpeaking {
+            synthesizer.stopSpeaking(at: .immediate)
         }
-        configureSession(recording: false, duck: duckMusic)
-        if synth.isSpeaking { synth.stopSpeaking(at: .immediate) }
-        let u = AVSpeechUtterance(string: text)
-        if !selectedVoiceId.isEmpty, let v = AVSpeechSynthesisVoice(identifier: selectedVoiceId) {
-            u.voice = v
-        } else if let best = availableVoices.first {
-            u.voice = best
+        configurePlaybackSession(ducking: true)
+
+        let utterance = AVSpeechUtterance(string: text)
+        if !voiceIdentifier.isEmpty, let chosen = AVSpeechSynthesisVoice(identifier: voiceIdentifier), chosen.language.lowercased().hasPrefix(lang.rawValue.lowercased()) {
+            utterance.voice = chosen
+        } else if let enhanced = AVSpeechSynthesisVoice.speechVoices().first(where: { $0.language.lowercased().hasPrefix(lang.rawValue.lowercased()) && ($0.quality == .enhanced || $0.quality == .premium) }) {
+            utterance.voice = enhanced
         } else {
-            u.voice = AVSpeechSynthesisVoice(language: lang.locale)
+            utterance.voice = AVSpeechSynthesisVoice(language: lang.speechLocale)
         }
-        u.volume = Float(voiceVol)
-        u.rate = 0.48
-        u.pitchMultiplier = 1.02
-        u.preUtteranceDelay = 0.08
-        synth.speak(u)
+
+        utterance.volume = max(0.05, min(1.0, volume))
+        utterance.pitchMultiplier = preset.pitch
+        utterance.rate = preset.rate
+
+        DispatchQueue.main.async {
+            self.isSpeaking = true
+        }
+        synthesizer.speak(utterance)
     }
-    
-    func playFanfare() {
-        configureSession(recording: false, duck: duckMusic)
-        let sr = 44100.0
-        let notes: [(Double, Double)] = [(523.25, 0.14), (659.25, 0.14), (783.99, 0.14), (1046.50, 0.35)]
-        var samples: [Int16] = []
-        for (freq, dur) in notes {
-            let count = Int(sr * dur)
-            for i in 0..<count {
-                let t = Double(i) / sr
-                let env = min(1.0, t * 25.0) * max(0.0, 1.0 - (t / dur) * 0.4)
-                let val = (sin(2 * .pi * freq * t) + 0.35 * sin(4 * .pi * freq * t)) * 0.45 * env
-                samples.append(Int16(max(-32767, min(32767, val * 32767))))
+
+    func playVictoryFanfare() {
+        let notes: [SystemSoundID] = [1025, 1026, 1027, 1025]
+        for (idx, soundID) in notes.enumerated() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Double(idx) * 0.22) {
+                AudioServicesPlaySystemSound(soundID)
             }
         }
-        var data = Data()
-        let dataSize = UInt32(samples.count * 2)
-        let chunkSize = 36 + dataSize
-        data.append("RIFF".data(using: .ascii)!)
-        data.append(withUnsafeBytes(of: chunkSize.littleEndian) { Data($0) })
-        data.append("WAVEfmt ".data(using: .ascii)!)
-        data.append(withUnsafeBytes(of: UInt32(16).littleEndian) { Data($0) })
-        data.append(withUnsafeBytes(of: UInt16(1).littleEndian) { Data($0) })
-        data.append(withUnsafeBytes(of: UInt16(1).littleEndian) { Data($0) })
-        data.append(withUnsafeBytes(of: UInt32(44100).littleEndian) { Data($0) })
-        data.append(withUnsafeBytes(of: UInt32(88200).littleEndian) { Data($0) })
-        data.append(withUnsafeBytes(of: UInt16(2).littleEndian) { Data($0) })
-        data.append(withUnsafeBytes(of: UInt16(16).littleEndian) { Data($0) })
-        data.append("data".data(using: .ascii)!)
-        data.append(withUnsafeBytes(of: dataSize.littleEndian) { Data($0) })
-        samples.withUnsafeBufferPointer { ptr in data.append(Data(buffer: ptr)) }
-        if let p = try? AVAudioPlayer(data: data) {
-            tonePlayer = p
-            p.volume = Float(voiceVol)
-            p.play()
-        }
     }
-    
+
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        configureSession(recording: wasListeningBeforeSpeak, duck: false)
-        if wasListeningBeforeSpeak {
-            wasListeningBeforeSpeak = false
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
-                self?.startListening(lang: AppLang(rawValue: UserDefaults.standard.string(forKey: "dv_lang") ?? "he") ?? .he)
-            }
+        DispatchQueue.main.async {
+            self.isSpeaking = false
         }
+        configurePlaybackSession(ducking: false)
     }
-    
-    func toggleListening(lang: AppLang) {
+
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        DispatchQueue.main.async {
+            self.isSpeaking = false
+        }
+        configurePlaybackSession(ducking: false)
+    }
+
+    func toggleListening(lang: AppLanguage) {
         if isListening {
-            wasListeningBeforeSpeak = false
-            stopListening(keepFlag: false)
+            stopListening()
         } else {
-            SFSpeechRecognizer.requestAuthorization { status in
-                guard status == .authorized else { return }
-                AVAudioSession.sharedInstance().requestRecordPermission { granted in
-                    if granted {
-                        DispatchQueue.main.async { self.startListening(lang: lang) }
-                    }
-                }
+            startListening(lang: lang)
+        }
+    }
+
+    func startListening(lang: AppLanguage) {
+        SFSpeechRecognizer.requestAuthorization { authStatus in
+            guard authStatus == .authorized else { return }
+            DispatchQueue.main.async {
+                self.beginAudioCapture(lang: lang)
             }
         }
     }
-    
-    func startListening(lang: AppLang) {
-        stopListening(keepFlag: true)
-        configureSession(recording: true, duck: duckMusic)
-        recognizer = SFSpeechRecognizer(locale: Locale(identifier: lang.locale))
-        req = SFSpeechAudioBufferRecognitionRequest()
-        guard let req = req, let recognizer = recognizer, recognizer.isAvailable else { return }
-        req.shouldReportPartialResults = true
-        let input = engine.inputNode
-        let fmt = input.outputFormat(forBus: 0)
-        input.removeTap(onBus: 0)
-        input.installTap(onBus: 0, bufferSize: 1024, format: fmt) { buffer, _ in
-            req.append(buffer)
+
+    private func beginAudioCapture(lang: AppLanguage) {
+        stopListening()
+        let activeRecognizer = SFSpeechRecognizer(locale: Locale(identifier: lang.speechLocale)) ?? recognizer
+        guard let activeRecognizer = activeRecognizer, activeRecognizer.isAvailable else { return }
+
+        let engine = AVAudioEngine()
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.shouldReportPartialResults = true
+
+        self.audioEngine = engine
+        self.recognitionRequest = request
+        self.isListening = true
+        configurePlaybackSession(ducking: false)
+
+        let inputNode = engine.inputNode
+        let format = inputNode.outputFormat(forBus: 0)
+        inputNode.removeTap(onBus: 0)
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+            request.append(buffer)
         }
+
         engine.prepare()
-        try? engine.start()
-        isListening = true
-        task = recognizer.recognitionTask(with: req) { [weak self] res, err in
+        do {
+            try engine.start()
+        } catch {
+            stopListening()
+            return
+        }
+
+        recognitionTask = activeRecognizer.recognitionTask(with: request) { [weak self] result, error in
             guard let self = self else { return }
-            if let res = res {
-                let txt = res.bestTranscription.formattedString
+            if let result = result {
+                let text = result.bestTranscription.formattedString
                 DispatchQueue.main.async {
-                    self.lastHeard = txt
-                    if res.isFinal {
-                        self.onCommand?(txt)
-                        self.startListening(lang: lang)
-                    }
+                    self.lastTranscript = text
                 }
-            } else if err != nil && self.isListening {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-                    if self.isListening { self.startListening(lang: lang) }
+                if result.isFinal && !self.isSpeaking {
+                    self.onVoiceCommand?(text)
+                }
+            }
+            if error != nil || (result?.isFinal ?? false) {
+                if self.isListening {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                        if self.isListening {
+                            self.beginAudioCapture(lang: lang)
+                        }
+                    }
                 }
             }
         }
     }
-    
-    func stopListening(keepFlag: Bool) {
-        if !keepFlag { isListening = false }
-        engine.stop()
-        engine.inputNode.removeTap(onBus: 0)
-        req?.endAudio()
-        task?.cancel()
-        req = nil
-        task = nil
-        if !keepFlag { configureSession(recording: false, duck: false) }
+
+    func stopListening() {
+        isListening = false
+        audioEngine?.stop()
+        audioEngine?.inputNode.removeTap(onBus: 0)
+        recognitionRequest?.endAudio()
+        recognitionTask?.cancel()
+        audioEngine = nil
+        recognitionRequest = nil
+        recognitionTask = nil
+        configurePlaybackSession(ducking: false)
     }
 }
 
 struct ContentView: View {
-    @StateObject private var audio = AudioEngine()
-    @AppStorage("dv_lang") private var langRaw: String = "he"
-    @AppStorage("dv_playerCount") private var playerCount: Int = 2
-    @AppStorage("dv_targetScore") private var targetScore: Int = 180
-    @AppStorage("dv_names") private var namesData: String = "זוג א|זוג ב|שחקן 3|שחקן 4"
-    @AppStorage("dv_savedNames") private var savedNamesData: String = "זוג א|זוג ב|ניצן|אדי|יוסי|דני"
-    @AppStorage("dv_scores") private var scoresData: String = "0|0|0|0"
-    @AppStorage("dv_wins") private var winsData: String = "0|0|0|0"
-    @AppStorage("dv_totals") private var totalsData: String = "0|0|0|0"
-    @AppStorage("dv_starterIdx") private var starterIdx: Int = 0
-    @AppStorage("dv_clockwise") private var clockwise: Bool = true
-    @AppStorage("dv_announce50") private var announce50: Bool = true
-    @AppStorage("dv_keepAwake") private var keepAwake: Bool = true
-    @AppStorage("dv_darkBg") private var darkBg: Bool = true
-    @AppStorage("dv_useCustomBg") private var useCustomBg: Bool = false
-    @AppStorage("dv_bgHex") private var bgHex: String = "#111827"
-    @AppStorage("dv_useCardBg") private var useCardBg: Bool = false
-    @AppStorage("dv_cardBgHex") private var cardBgHex: String = "#1F2937"
-    @AppStorage("dv_useScoreColor") private var useScoreColor: Bool = false
-    @AppStorage("dv_scoreHex") private var scoreHex: String = "#FFFFFF"
-    @AppStorage("dv_scoreScale") private var scoreScale: Double = 1.0
-    @AppStorage("dv_btnScale") private var btnScale: Double = 1.0
-    @AppStorage("dv_tileScale") private var tileScale: Double = 1.0
-    @AppStorage("dv_pColors") private var pColorsHex: String = "#3B82F6|#EF4444|#10B981|#F59E0B"
-    @AppStorage("dv_seriesArchive") private var archiveJson: String = "[]"
-    @AppStorage("dv_customCmds") private var cmdsJson: String = "[]"
-    
-    @State private var names: [String] = ["זוג א", "זוג ב", "שחקן 3", "שחקן 4"]
-    @State private var savedNames: [String] = ["זוג א", "זוג ב"]
+    @StateObject private var audioManager = SpeechAndAudioManager()
+
+    @AppStorage("appLang") private var appLangRaw: String = AppLanguage.he.rawValue
+    @AppStorage("playerCount") private var playerCount: Int = 2
+    @AppStorage("targetScore") private var targetScore: Int = 180
+    @AppStorage("speakOnEveryAdd") private var speakOnEveryAdd: Bool = true
+    @AppStorage("announceEvery50") private var announceEvery50: Bool = true
+    @AppStorage("speechVolume") private var speechVolume: Double = 0.9
+    @AppStorage("duckYouTubeAudio") private var duckYouTubeAudio: Bool = true
+    @AppStorage("selectedVoiceId") private var selectedVoiceId: String = ""
+    @AppStorage("voicePresetRaw") private var voicePresetRaw: String = VoiceStylePreset.natural.rawValue
+
+    @AppStorage("useCustomBg") private var useCustomBg: Bool = false
+    @AppStorage("customBgHex") private var customBgHex: String = "#121212"
+    @AppStorage("darkMode") private var darkMode: Bool = true
+    @AppStorage("useCustomCardBg") private var useCustomCardBg: Bool = false
+    @AppStorage("customCardBgHex") private var customCardBgHex: String = "#1E222A"
+    @AppStorage("useCustomScoreColor") private var useCustomScoreColor: Bool = false
+    @AppStorage("customScoreColorHex") private var customScoreColorHex: String = "#FFD60A"
+
+    @AppStorage("scoreFontScale") private var scoreFontScale: Double = 1.15
+    @AppStorage("pointButtonScale") private var pointButtonScale: Double = 1.05
+    @AppStorage("cardHeightScale") private var cardHeightScale: Double = 1.0
+    @AppStorage("clockwiseTurn") private var clockwiseTurn: Bool = true
+    @AppStorage("keepScreenAwake") private var keepScreenAwake: Bool = true
+
+    @AppStorage("savedNamesData") private var savedNamesData: String = "אנחנו|הם|ניצן|דני|יוסי|אבי"
+    @AppStorage("activeNamesData") private var activeNamesData: String = "אנחנו|הם|שחקן 3|שחקן 4"
+    @AppStorage("activeScoresData") private var activeScoresData: String = "0|0|0|0"
+    @AppStorage("seriesWinsData") private var seriesWinsData: String = "0|0|0|0"
+    @AppStorage("seriesTotalsData") private var seriesTotalsData: String = "0|0|0|0"
+    @AppStorage("playerColorsData") private var playerColorsData: String = "#1E88E5|#E53935|#43A047|#FB8C00"
+    @AppStorage("starterIndex") private var starterIndex: Int = 0
+    @AppStorage("savedSeriesJSON") private var savedSeriesJSON: String = "[]"
+
+    @State private var names: [String] = ["אנחנו", "הם", "שחקן 3", "שחקן 4"]
     @State private var scores: [Int] = [0, 0, 0, 0]
-    @State private var wins: [Int] = [0, 0, 0, 0]
-    @State private var totals: [Int] = [0, 0, 0, 0]
-    @State private var pColors: [Color] = [.blue, .red, .green, .orange]
-    @State private var history: [[Int]] = []
-    @State private var isFullScreen = false
+    @State private var seriesWins: [Int] = [0, 0, 0, 0]
+    @State private var seriesTotals: [Int] = [0, 0, 0, 0]
+    @State private var playerHexes: [String] = ["#1E88E5", "#E53935", "#43A047", "#FB8C00"]
+    @State private var savedNames: [String] = []
+    @State private var savedSeriesList: [SavedSeriesRecord] = []
+
+    @State private var history: [ScoreAction] = []
+    @State private var isFullScreenGame = false
     @State private var showSettings = false
-    @State private var showSeriesSheet = false
+    @State private var showSeriesArchive = false
     @State private var showNewGameConfirm = false
     @State private var showResetSeriesConfirm = false
-    @State private var winnerBanner: String? = nil
-    @State private var newSavedName = ""
-    @State private var newSeriesTitle = ""
-    @State private var archive: [SavedSeries] = []
-    @State private var customCmds: [CustomVoiceCmd] = []
-    @State private var newCmdPhrase = ""
-    @State private var newCmdAction = "read_score"
-    @State private var namePickerIndex: Int? = nil
-    
-    private var lang: AppLang { AppLang(rawValue: langRaw) ?? .he }
-    private let pointButtons = [5, 10, 15, 20, 25, 30, 35, 40]
-    
-    private func t(_ he: String, _ ru: String, _ en: String) -> String {
-        switch lang {
-        case .he: return he
-        case .ru: return ru
-        case .en: return en
-        }
+    @State private var newSavedNameInput = ""
+    @State private var newSeriesTitleInput = ""
+    @State private var winnerBannerText: String? = nil
+    @State private var pickingNameForIndex: Int? = nil
+
+    private var lang: AppLanguage { AppLanguage(rawValue: appLangRaw) ?? .he }
+    private var voicePreset: VoiceStylePreset { VoiceStylePreset(rawValue: voicePresetRaw) ?? .natural }
+    private let pointValues = [5, 10, 15, 20, 25, 30, 35, 40]
+
+    private var screenBackgroundColor: Color {
+        if useCustomBg { return Color(hex: customBgHex) }
+        return darkMode ? Color(hex: "#101216") : Color(hex: "#F2F4F8")
     }
-    
-    private var bgColor: Color {
-        if useCustomBg { return Color(hex: bgHex) ?? .black }
-        return darkBg ? Color(red: 0.07, green: 0.08, blue: 0.11) : Color(red: 0.94, green: 0.95, blue: 0.97)
+
+    private var primaryTextColor: Color {
+        if useCustomBg { return .white }
+        return darkMode ? .white : .black
     }
-    
-    private var cardBgColor: Color {
-        if useCardBg { return Color(hex: cardBgHex) ?? Color(white: 0.15) }
-        return darkBg ? Color(red: 0.13, green: 0.15, blue: 0.20) : .white
-    }
-    
-    private var primaryText: Color { darkBg || useCustomBg ? .white : .black }
-    
+
     var body: some View {
         ZStack {
-            bgColor.ignoresSafeArea()
-            if isFullScreen {
-                fullScreenView
+            screenBackgroundColor.ignoresSafeArea()
+
+            if isFullScreenGame {
+                fullScreenGameView
             } else {
-                mainPortraitView
+                mainDashboardView
             }
-            if let win = winnerBanner {
-                winnerOverlay(win)
+
+            if let banner = winnerBannerText {
+                VStack {
+                    Spacer()
+                    HStack(spacing: 10) {
+                        Image(systemName: "trophy.fill").foregroundColor(.yellow)
+                        Text(banner).font(.headline).foregroundColor(.white)
+                    }
+                    .padding()
+                    .background(Color.black.opacity(0.88))
+                    .cornerRadius(14)
+                    .shadow(radius: 8)
+                    .padding(.bottom, 30)
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .environment(\.layoutDirection, lang.isRTL ? .rightToLeft : .leftToRight)
         .onAppear {
-            loadAll()
-            audio.refreshVoices(lang: lang)
-            audio.onCommand = { handleVoice($0) }
+            loadPersistedState()
+            audioManager.duckOthersEnabled = duckYouTubeAudio
+            audioManager.reloadVoices(for: lang.rawValue)
+            audioManager.onVoiceCommand = { cmd in handleVoiceCommand(cmd) }
             updateIdleTimer()
         }
-        .onChange(of: isFullScreen) { _ in updateIdleTimer() }
-        .onChange(of: keepAwake) { _ in updateIdleTimer() }
-        .onChange(of: langRaw) { _ in audio.refreshVoices(lang: lang) }
+        .onChange(of: isFullScreenGame) { _ in updateIdleTimer() }
+        .onChange(of: keepScreenAwake) { _ in updateIdleTimer() }
+        .onChange(of: duckYouTubeAudio) { newVal in
+            audioManager.duckOthersEnabled = newVal
+        }
         .sheet(isPresented: $showSettings) { settingsSheet }
-        .sheet(isPresented: $showSeriesSheet) { seriesSheet }
-        .confirmationDialog(t("לבחור שם שמור", "Выбрать имя", "Choose saved name"), isPresented: Binding(get: { namePickerIndex != nil }, set: { if !$0 { namePickerIndex = nil } })) {
-            ForEach(savedNames, id: \.self) { sn in
-                Button(sn) {
-                    if let idx = namePickerIndex {
-                        names[idx] = sn
-                        saveAll()
+        .sheet(isPresented: $showSeriesArchive) { seriesArchiveSheet }
+        .confirmationDialog(t("בחירת שם שמור", "Выбор имени", "Choose Saved Name"), isPresented: Binding(
+            get: { pickingNameForIndex != nil },
+            set: { if !$0 { pickingNameForIndex = nil } }
+        )) {
+            if let idx = pickingNameForIndex {
+                ForEach(savedNames, id: \.self) { saved in
+                    Button(saved) {
+                        names[idx] = saved
+                        savePersistedState()
+                        pickingNameForIndex = nil
                     }
-                    namePickerIndex = nil
                 }
             }
-            Button(t("ביטול", "Отмена", "Cancel"), role: .cancel) { namePickerIndex = nil }
+            Button(t("ביטול", "Отмена", "Cancel"), role: .cancel) { pickingNameForIndex = nil }
         }
-        .alert(t("להתחיל משחקון חדש?", "Начать новую партию?", "Start a new game?"), isPresented: $showNewGameConfirm) {
-            Button(t("משחק חדש", "Новая игра", "New Game"), role: .destructive) { resetRoundOnly() }
+        .alert(t("להתחיל משחק חדש?", "Начать новую игру?", "Start New Game?"), isPresented: $showNewGameConfirm) {
+            Button(t("כן, אפס ניקוד", "Да, сбросить", "Yes, Reset"), role: .destructive) { startNewGame() }
             Button(t("ביטול", "Отмена", "Cancel"), role: .cancel) {}
         }
-        .alert(t("לאפס את כל הסדרה?", "Сбросить всю серию?", "Reset entire series?"), isPresented: $showResetSeriesConfirm) {
-            Button(t("איפוס סדרה", "Сбросить серию", "Reset Series"), role: .destructive) { resetEntireSeries() }
+        .alert(t("לאפס את כל הסדרה?", "Сбросить всю серию?", "Reset Entire Series?"), isPresented: $showResetSeriesConfirm) {
+            Button(t("כן, אפס סדרה", "Да, сбросить серию", "Yes, Reset Series"), role: .destructive) { resetEntireSeries() }
             Button(t("ביטול", "Отмена", "Cancel"), role: .cancel) {}
         }
     }
-    
-    private func updateIdleTimer() {
-        UIApplication.shared.isIdleTimerDisabled = isFullScreen || keepAwake
-    }
-    
-    private var mainPortraitView: some View {
+
+    // MARK: - Main Dashboard View
+    private var mainDashboardView: some View {
         VStack(spacing: 8) {
-            // Top bar - fixed height so buttons never stretch vertically
-            HStack(spacing: 8) {
-                Button { showSettings = true } label: {
-                    Image(systemName: "gearshape.fill")
-                        .font(.system(size: 18, weight: .bold))
-                        .frame(width: 40, height: 40)
-                        .background(Color.gray.opacity(0.25))
-                        .foregroundColor(primaryText)
-                        .clipShape(Circle())
+            // Top Action Bar (Fixed compact height so buttons never stretch vertically)
+            HStack(spacing: 6) {
+                Button(action: { isFullScreenGame = true }) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "play.fill")
+                        Text(t("התחל משחק", "Начать игру", "Start Game"))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                    }
+                    .font(.subheadline.bold())
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 10)
+                    .frame(height: 38)
+                    .background(Color.green)
+                    .cornerRadius(10)
                 }
-                Button { showSeriesSheet = true } label: {
+
+                Button(action: { speakCurrentScores() }) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "speaker.wave.2.fill")
+                        Text(t("הקרא ניקוד", "Озвучить счет", "Read Score"))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                    }
+                    .font(.subheadline.bold())
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 10)
+                    .frame(height: 38)
+                    .background(Color.blue)
+                    .cornerRadius(10)
+                }
+
+                Spacer(minLength: 2)
+
+                Button(action: { audioManager.toggleListening(lang: lang) }) {
+                    Image(systemName: audioManager.isListening ? "mic.fill" : "mic.slash.fill")
+                        .font(.subheadline.bold())
+                        .foregroundColor(.white)
+                        .frame(width: 38, height: 38)
+                        .background(audioManager.isListening ? Color.red : Color.gray.opacity(0.65))
+                        .cornerRadius(10)
+                }
+
+                Button(action: { showSeriesArchive = true }) {
                     Image(systemName: "folder.fill")
-                        .font(.system(size: 17, weight: .bold))
-                        .frame(width: 40, height: 40)
-                        .background(Color.purple.opacity(0.85))
+                        .font(.subheadline.bold())
                         .foregroundColor(.white)
-                        .clipShape(Circle())
+                        .frame(width: 38, height: 38)
+                        .background(Color.indigo)
+                        .cornerRadius(10)
                 }
-                Button { audio.toggleListening(lang: lang) } label: {
-                    Image(systemName: audio.isListening ? "mic.fill" : "mic.slash.fill")
-                        .font(.system(size: 17, weight: .bold))
-                        .frame(width: 40, height: 40)
-                        .background(audio.isListening ? Color.red : Color.gray.opacity(0.3))
+
+                Button(action: { showSettings = true }) {
+                    Image(systemName: "gearshape.fill")
+                        .font(.subheadline.bold())
                         .foregroundColor(.white)
-                        .clipShape(Circle())
-                }
-                Button { readScoresOnly() } label: {
-                    Label(t("הקרא ניקוד", "Счет", "Read"), systemImage: "speaker.wave.2.fill")
-                        .font(.system(size: 14, weight: .bold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                        .padding(.horizontal, 10)
-                        .frame(height: 40)
-                        .frame(maxWidth: .infinity)
-                        .background(Color.blue)
-                        .foregroundColor(.white)
-                        .cornerRadius(12)
-                }
-                Button { isFullScreen = true } label: {
-                    Label(t("התחל משחק", "Старт", "Start"), systemImage: "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 14, weight: .bold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                        .padding(.horizontal, 10)
-                        .frame(height: 40)
-                        .frame(maxWidth: .infinity)
-                        .background(Color.green)
-                        .foregroundColor(.white)
-                        .cornerRadius(12)
+                        .frame(width: 38, height: 38)
+                        .background(Color.orange)
+                        .cornerRadius(10)
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 10)
             .padding(.top, 4)
-            
-            // Secondary action strip - horizontal scroll so nothing gets cut off
+
+            // Secondary Horizontal Scrollable Controls (Prevents clipping on narrow screens)
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    Button { nextTurn() } label: {
-                        Label(t("סבב חדש", "Новый круг", "Next Turn"), systemImage: "arrow.triangle.2.circlepath")
-                            .font(.system(size: 13, weight: .bold))
-                            .padding(.horizontal, 10)
-                            .frame(height: 32)
-                            .background(Color.orange)
-                            .foregroundColor(.white)
-                            .cornerRadius(9)
-                    }
-                    Button {
-                        clockwise.toggle()
-                        saveAll()
-                    } label: {
-                        Image(systemName: clockwise ? "arrow.clockwise" : "arrow.counterclockwise")
-                            .font(.system(size: 13, weight: .bold))
-                            .frame(width: 32, height: 32)
-                            .background(Color.orange.opacity(0.25))
-                            .foregroundColor(.orange)
-                            .cornerRadius(9)
-                    }
-                    Button { undoLast() } label: {
-                        Label(t("בטל", "Отмена", "Undo"), systemImage: "arrow.uturn.backward")
-                            .font(.system(size: 13, weight: .bold))
-                            .padding(.horizontal, 10)
-                            .frame(height: 32)
-                            .background(history.isEmpty ? Color.gray.opacity(0.25) : Color.red.opacity(0.85))
-                            .foregroundColor(.white)
-                            .cornerRadius(9)
-                    }
-                    .disabled(history.isEmpty)
-                    
-                    Button { readSeriesStandings() } label: {
-                        Label(t("מאזן סדרה", "Серия", "Series"), systemImage: "trophy.fill")
-                            .font(.system(size: 13, weight: .bold))
-                            .padding(.horizontal, 10)
-                            .frame(height: 32)
-                            .background(Color.indigo)
-                            .foregroundColor(.white)
-                            .cornerRadius(9)
-                    }
-                    Button { readSeriesTotalPoints() } label: {
-                        Label(t("סך נקודות", "Всего очков", "Total Pts"), systemImage: "sum")
-                            .font(.system(size: 13, weight: .bold))
+                HStack(spacing: 6) {
+                    Button(action: { advanceRoundStarter() }) {
+                        Label(t("סבב חדש", "Новый раунд", "New Round"), systemImage: "arrow.triangle.2.circlepath")
+                            .font(.caption.bold())
                             .padding(.horizontal, 10)
                             .frame(height: 32)
                             .background(Color.teal)
                             .foregroundColor(.white)
-                            .cornerRadius(9)
+                            .cornerRadius(8)
                     }
-                    Button { showNewGameConfirm = true } label: {
-                        Label(t("משחק חדש", "Новая игра", "New Game"), systemImage: "plus.circle.fill")
-                            .font(.system(size: 13, weight: .bold))
+
+                    Button(action: {
+                        clockwiseTurn.toggle()
+                        let dirText = clockwiseTurn ? t("כיוון השעון", "по часовой", "clockwise") : t("נגד כיוון השעון", "против часовой", "counter-clockwise")
+                        speakText(dirText)
+                    }) {
+                        Image(systemName: clockwiseTurn ? "arrow.clockwise" : "arrow.counterclockwise")
+                            .font(.caption.bold())
+                            .frame(width: 32, height: 32)
+                            .background(Color.teal.opacity(0.75))
+                            .foregroundColor(.white)
+                            .cornerRadius(8)
+                    }
+
+                    Button(action: { undoLastAction() }) {
+                        Label(t("בטל", "Отмена", "Undo"), systemImage: "arrow.uturn.backward")
+                            .font(.caption.bold())
                             .padding(.horizontal, 10)
                             .frame(height: 32)
-                            .background(Color.gray.opacity(0.35))
-                            .foregroundColor(primaryText)
-                            .cornerRadius(9)
+                            .background(history.isEmpty ? Color.gray.opacity(0.4) : Color.orange.opacity(0.85))
+                            .foregroundColor(.white)
+                            .cornerRadius(8)
+                    }
+                    .disabled(history.isEmpty)
+
+                    Button(action: { speakSeriesBalance() }) {
+                        Label(t("מאזן סדרה", "Баланс серии", "Series Balance"), systemImage: "trophy.fill")
+                            .font(.caption.bold())
+                            .padding(.horizontal, 10)
+                            .frame(height: 32)
+                            .background(Color.purple)
+                            .foregroundColor(.white)
+                            .cornerRadius(8)
+                    }
+
+                    Button(action: { speakSeriesTotalPoints() }) {
+                        Label(t("סך נקודות", "Сумма очков", "Total Points"), systemImage: "sum")
+                            .font(.caption.bold())
+                            .padding(.horizontal, 10)
+                            .frame(height: 32)
+                            .background(Color.cyan.opacity(0.85))
+                            .foregroundColor(.white)
+                            .cornerRadius(8)
+                    }
+
+                    Button(action: { showNewGameConfirm = true }) {
+                        Label(t("משחק חדש", "Новая игра", "New Game"), systemImage: "arrow.counterclockwise.circle")
+                            .font(.caption.bold())
+                            .padding(.horizontal, 10)
+                            .frame(height: 32)
+                            .background(Color.red.opacity(0.85))
+                            .foregroundColor(.white)
+                            .cornerRadius(8)
                     }
                 }
-                .padding(.horizontal, 12)
+                .padding(.horizontal, 10)
             }
-            .frame(height: 34)
-            
-            if audio.isListening && !audio.lastHeard.isEmpty {
-                Text("🎙️ \(audio.lastHeard)")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-                    .lineLimit(1)
-                    .padding(.horizontal, 12)
-            }
-            
+
+            // Player Cards Area
             ScrollView {
-                VStack(spacing: 10) {
-                    ForEach(0..<playerCount, id: \.self) { idx in
-                        playerCard(idx: idx, compact: false, maxCardHeight: nil)
+                let indices = orderedIndicesForTable()
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                    ForEach(indices, id: \.self) { idx in
+                        playerCardView(index: idx, isFullScreen: false, availableHeight: 320, isLandscape: false)
                     }
                 }
-                .padding(.horizontal, 12)
+                .padding(.horizontal, 10)
                 .padding(.bottom, 12)
             }
         }
     }
-    
-    private var fullScreenView: some View {
+
+    // MARK: - Full Screen Game View
+    private var fullScreenGameView: some View {
         GeometryReader { geo in
             let isLandscape = geo.size.width > geo.size.height
-            let headerH: CGFloat = 34
-            let availH = max(180, geo.size.height - headerH - 12)
+            let topBarHeight: CGFloat = 38
+            let usableHeight = max(200, geo.size.height - topBarHeight - 12)
             let rows: CGFloat = (playerCount <= 2 && isLandscape) ? 1 : 2
-            let cardH = max(100, (availH - (rows - 1) * 8) / rows)
-            
-            VStack(spacing: 6) {
+            let cardHeight = (usableHeight / rows) - 6
+
+            VStack(spacing: 4) {
+                // Compact Top Bar in Full Screen
                 HStack(spacing: 6) {
-                    Button { isFullScreen = false } label: {
-                        Label(t("יציאה", "Выход", "Exit"), systemImage: "arrow.down.right.and.arrow.up.left")
-                            .font(.system(size: 11, weight: .bold))
-                            .padding(.horizontal, 8)
-                            .frame(height: 28)
-                            .background(Color.gray.opacity(0.35))
-                            .foregroundColor(primaryText)
-                            .cornerRadius(7)
+                    Button(action: { isFullScreenGame = false }) {
+                        HStack(spacing: 3) {
+                            Image(systemName: "xmark.circle.fill")
+                            Text(t("יציאה", "Выход", "Exit"))
+                        }
+                        .font(.caption2.bold())
+                        .padding(.horizontal, 8)
+                        .frame(height: 30)
+                        .background(Color.red.opacity(0.85))
+                        .foregroundColor(.white)
+                        .cornerRadius(7)
                     }
-                    Button { readScoresOnly() } label: {
-                        Label(t("הקרא", "Счет", "Read"), systemImage: "speaker.wave.2.fill")
-                            .font(.system(size: 11, weight: .bold))
-                            .padding(.horizontal, 8)
-                            .frame(height: 28)
-                            .background(Color.blue)
-                            .foregroundColor(.white)
-                            .cornerRadius(7)
+
+                    Button(action: { speakCurrentScores() }) {
+                        HStack(spacing: 3) {
+                            Image(systemName: "speaker.wave.2.fill")
+                            Text(t("הקרא ניקוד", "Озвучить", "Read Score"))
+                        }
+                        .font(.caption2.bold())
+                        .padding(.horizontal, 8)
+                        .frame(height: 30)
+                        .background(Color.blue)
+                        .foregroundColor(.white)
+                        .cornerRadius(7)
                     }
-                    Button { nextTurn() } label: {
-                        Label(t("סבב חדש", "Круг", "Turn"), systemImage: "arrow.triangle.2.circlepath")
-                            .font(.system(size: 11, weight: .bold))
-                            .padding(.horizontal, 8)
-                            .frame(height: 28)
-                            .background(Color.orange)
-                            .foregroundColor(.white)
-                            .cornerRadius(7)
+
+                    Button(action: { advanceRoundStarter() }) {
+                        HStack(spacing: 3) {
+                            Image(systemName: "arrow.triangle.2.circlepath")
+                            Text(t("סבב חדש", "Раунд", "New Round"))
+                        }
+                        .font(.caption2.bold())
+                        .padding(.horizontal, 8)
+                        .frame(height: 30)
+                        .background(Color.teal)
+                        .foregroundColor(.white)
+                        .cornerRadius(7)
                     }
-                    Button { undoLast() } label: {
-                        Label(t("בטל", "Отмена", "Undo"), systemImage: "arrow.uturn.backward")
-                            .font(.system(size: 11, weight: .bold))
-                            .padding(.horizontal, 8)
-                            .frame(height: 28)
-                            .background(history.isEmpty ? Color.gray.opacity(0.25) : Color.red.opacity(0.85))
-                            .foregroundColor(.white)
-                            .cornerRadius(7)
+
+                    Button(action: { undoLastAction() }) {
+                        HStack(spacing: 3) {
+                            Image(systemName: "arrow.uturn.backward")
+                            Text(t("בטל", "Отмена", "Undo"))
+                        }
+                        .font(.caption2.bold())
+                        .padding(.horizontal, 8)
+                        .frame(height: 30)
+                        .background(history.isEmpty ? Color.gray.opacity(0.4) : Color.orange)
+                        .foregroundColor(.white)
+                        .cornerRadius(7)
                     }
                     .disabled(history.isEmpty)
-                    
-                    Button { showNewGameConfirm = true } label: {
-                        Label(t("משחק חדש", "Новая", "New"), systemImage: "plus.circle.fill")
-                            .font(.system(size: 11, weight: .bold))
-                            .padding(.horizontal, 8)
-                            .frame(height: 28)
-                            .background(Color.green.opacity(0.85))
+
+                    Button(action: { showNewGameConfirm = true }) {
+                        HStack(spacing: 3) {
+                            Image(systemName: "plus.circle.fill")
+                            Text(t("משחק חדש", "Новая", "New Game"))
+                        }
+                        .font(.caption2.bold())
+                        .padding(.horizontal, 8)
+                        .frame(height: 30)
+                        .background(Color.purple)
+                        .foregroundColor(.white)
+                        .cornerRadius(7)
+                    }
+
+                    Spacer(minLength: 2)
+
+                    Button(action: { audioManager.toggleListening(lang: lang) }) {
+                        Image(systemName: audioManager.isListening ? "mic.fill" : "mic.slash.fill")
+                            .font(.caption.bold())
+                            .frame(width: 30, height: 30)
+                            .background(audioManager.isListening ? Color.red : Color.gray.opacity(0.6))
                             .foregroundColor(.white)
                             .cornerRadius(7)
-                    }
-                    Spacer(minLength: 0)
-                    Button { audio.toggleListening(lang: lang) } label: {
-                        Image(systemName: audio.isListening ? "mic.fill" : "mic.slash.fill")
-                            .font(.system(size: 12, weight: .bold))
-                            .frame(width: 28, height: 28)
-                            .background(audio.isListening ? Color.red : Color.gray.opacity(0.35))
-                            .foregroundColor(.white)
-                            .clipShape(Circle())
                     }
                 }
                 .padding(.horizontal, 8)
-                .padding(.top, 4)
-                
-                if playerCount == 2 {
-                    if isLandscape {
-                        HStack(spacing: 8) {
-                            playerCard(idx: 0, compact: true, maxCardHeight: cardH)
-                            playerCard(idx: 1, compact: true, maxCardHeight: cardH)
-                        }
-                        .padding(.horizontal, 8)
-                    } else {
-                        VStack(spacing: 8) {
-                            playerCard(idx: 0, compact: true, maxCardHeight: cardH)
-                            playerCard(idx: 1, compact: true, maxCardHeight: cardH)
-                        }
-                        .padding(.horizontal, 8)
+                .padding(.top, 2)
+
+                // Grid of Player Cards fitting 100% of screen
+                let indices = orderedIndicesForTable()
+                let cols = (playerCount <= 2 && !isLandscape)
+                    ? [GridItem(.flexible())]
+                    : [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)]
+
+                LazyVGrid(columns: cols, spacing: 6) {
+                    ForEach(indices, id: \.self) { idx in
+                        playerCardView(index: idx, isFullScreen: true, availableHeight: cardHeight, isLandscape: isLandscape)
                     }
-                } else {
-                    // Seating order: Top row (0, 1), Bottom row (3, 2) so clockwise is 0 -> 1 -> 2 -> 3
-                    VStack(spacing: 8) {
-                        HStack(spacing: 8) {
-                            playerCard(idx: 0, compact: true, maxCardHeight: cardH)
-                            playerCard(idx: 1, compact: true, maxCardHeight: cardH)
-                        }
-                        HStack(spacing: 8) {
-                            if playerCount == 4 {
-                                playerCard(idx: 3, compact: true, maxCardHeight: cardH)
-                            }
-                            playerCard(idx: 2, compact: true, maxCardHeight: cardH)
-                        }
-                    }
-                    .padding(.horizontal, 8)
                 }
+                .padding(.horizontal, 8)
             }
         }
     }
-    
-    private func playerCard(idx: Int, compact: Bool, maxCardHeight: CGFloat?) -> some View {
-        let isStarter = (starterIdx == idx)
-        let pColor = pColors[idx]
-        let sColor = useScoreColor ? (Color(hex: scoreHex) ?? primaryText) : primaryText
-        let baseScoreSize: CGFloat = compact ? (playerCount == 2 ? 56 : 38) : 46
-        let finalScoreSize = baseScoreSize * CGFloat(scoreScale)
-        let btnH: CGFloat = (compact ? (playerCount > 2 ? 25 : 32) : 34) * CGFloat(btnScale)
-        let btnFont: CGFloat = (compact ? 12 : 14) * CGFloat(min(1.3, btnScale))
-        
-        return VStack(spacing: compact ? 3 : 6) {
-            HStack(spacing: 6) {
-                Button {
-                    starterIdx = idx
-                    saveAll()
-                } label: {
+
+    // MARK: - Player Card Component
+    private func playerCardView(index: Int, isFullScreen: Bool, availableHeight: CGFloat, isLandscape: Bool) -> some View {
+        let pColor = Color(hex: playerHexes[index])
+        let cardBg = useCustomCardBg ? Color(hex: customCardBgHex) : pColor.opacity(darkMode ? 0.22 : 0.14)
+        let scoreColor = useCustomScoreColor ? Color(hex: customScoreColorHex) : pColor
+        let isStarter = (starterIndex == index)
+        let baseScoreSize: CGFloat = isFullScreen ? (isLandscape ? 38 : 50) : 44
+        let computedScoreFont = baseScoreSize * CGFloat(scoreFontScale)
+        let btnHeight: CGFloat = (isFullScreen && isLandscape ? 26 : 32) * CGFloat(pointButtonScale)
+        let btnFontSize: CGFloat = (isFullScreen && isLandscape ? 12 : 14) * CGFloat(pointButtonScale)
+
+        return VStack(spacing: isFullScreen && isLandscape ? 3 : 6) {
+            // Header: Starter Star + Editable Name + Saved List Picker + Series Trophy
+            HStack(spacing: 4) {
+                Button(action: {
+                    starterIndex = index
+                    savePersistedState()
+                    let msg = t("המתחיל כעת הוא \(names[index])", "Начинает \(names[index])", "\(names[index]) starts first")
+                    speakText(msg)
+                }) {
                     Image(systemName: isStarter ? "star.fill" : "star")
-                        .font(.system(size: compact ? 13 : 16, weight: .bold))
+                        .font(.caption)
                         .foregroundColor(isStarter ? .yellow : .gray)
                 }
-                
-                TextField("", text: Binding(
-                    get: { names[idx] },
-                    set: { names[idx] = $0; saveAll() }
-                ))
-                .font(.system(size: compact ? 14 : 17, weight: .bold))
-                .foregroundColor(primaryText)
-                .lineLimit(1)
-                
-                if !compact {
-                    Button { namePickerIndex = idx } label: {
-                        Image(systemName: "list.bullet.circle.fill")
-                            .font(.system(size: 18))
+
+                if isFullScreen {
+                    Text(names[index])
+                        .font(.headline.bold())
+                        .foregroundColor(primaryTextColor)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                } else {
+                    TextField("", text: Binding(
+                        get: { names[index] },
+                        set: { names[index] = $0; savePersistedState() }
+                    ))
+                    .font(.subheadline.bold())
+                    .foregroundColor(primaryTextColor)
+                    .lineLimit(1)
+
+                    Button(action: { pickingNameForIndex = index }) {
+                        Image(systemName: "list.bullet.circle")
+                            .font(.subheadline)
                             .foregroundColor(pColor)
                     }
                 }
-                
+
                 Spacer(minLength: 2)
-                
-                HStack(spacing: 3) {
+
+                // Series Trophy Badge (Visible in both Normal and Full Screen)
+                HStack(spacing: 2) {
                     Image(systemName: "trophy.fill")
-                        .font(.system(size: compact ? 11 : 13))
+                        .font(.caption2)
                         .foregroundColor(.yellow)
-                    Text("\(wins[idx])")
-                        .font(.system(size: compact ? 12 : 14, weight: .bold))
-                        .foregroundColor(primaryText)
+                    Text("\(seriesWins[index])")
+                        .font(.caption.bold())
+                        .foregroundColor(primaryTextColor)
                 }
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2)
-                .background(Color.black.opacity(0.25))
+                .background(Color.black.opacity(0.35))
                 .cornerRadius(6)
             }
-            
-            Spacer(minLength: 0)
-            
-            Text("\(scores[idx])")
-                .font(.system(size: finalScoreSize, weight: .heavy, design: .rounded))
-                .foregroundColor(sColor)
-                .minimumScaleFactor(0.45)
+
+            // Big Score Display
+            Text("\(scores[index])")
+                .font(.system(size: computedScoreFont, weight: .heavy, design: .rounded))
+                .foregroundColor(scoreColor)
                 .lineLimit(1)
-            
-            Spacer(minLength: 0)
-            
-            VStack(spacing: compact ? 3 : 5) {
-                HStack(spacing: 4) {
-                    ForEach(pointButtons.prefix(4), id: \.self) { pts in
-                        pointBtn(idx: idx, pts: pts, color: pColor, height: btnH, fontSize: btnFont)
-                    }
-                }
-                HStack(spacing: 4) {
-                    ForEach(pointButtons.suffix(4), id: \.self) { pts in
-                        pointBtn(idx: idx, pts: pts, color: pColor, height: btnH, fontSize: btnFont)
+                .minimumScaleFactor(0.5)
+
+            // 8 Point Buttons (+5 to +40) in 2 rows of 4
+            let gridCols = Array(repeating: GridItem(.flexible(), spacing: 4), count: 4)
+            LazyVGrid(columns: gridCols, spacing: 4) {
+                ForEach(pointValues, id: \.self) { pts in
+                    Button(action: { addPoints(pts, to: index) }) {
+                        Text("+\(pts)")
+                            .font(.system(size: btnFontSize, weight: .bold, design: .rounded))
+                            .foregroundColor(.white)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: btnHeight)
+                            .background(pColor)
+                            .cornerRadius(7)
                     }
                 }
             }
         }
-        .padding(compact ? 6 : 10)
+        .padding(isFullScreen && isLandscape ? 6 : 8)
         .frame(maxWidth: .infinity)
-        .frame(height: maxCardHeight != nil ? maxCardHeight! * CGFloat(tileScale) : nil)
-        .background(cardBgColor)
+        .frame(height: isFullScreen ? max(110, availableHeight * CGFloat(cardHeightScale)) : nil)
+        .background(cardBg)
         .overlay(
-            RoundedRectangle(cornerRadius: 14)
-                .stroke(isStarter ? Color.yellow : pColor, lineWidth: isStarter ? 3 : 2)
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(isStarter ? Color.yellow : pColor, lineWidth: isStarter ? 2.5 : 1.5)
         )
-        .cornerRadius(14)
+        .cornerRadius(12)
     }
-    
-    private func pointBtn(idx: Int, pts: Int, color: Color, height: CGFloat, fontSize: CGFloat) -> some View {
-        Button {
-            addPoints(to: idx, points: pts)
-        } label: {
-            Text("+\(pts)")
-                .font(.system(size: fontSize, weight: .bold, design: .rounded))
-                .frame(maxWidth: .infinity)
-                .frame(height: height)
-                .background(color)
-                .foregroundColor(.white)
-                .cornerRadius(8)
-        }
-    }
-    
-    private func winnerOverlay(_ text: String) -> some View {
-        ZStack {
-            Color.black.opacity(0.72).ignoresSafeArea()
-            VStack(spacing: 16) {
-                Image(systemName: "trophy.fill")
-                    .font(.system(size: 56))
-                    .foregroundColor(.yellow)
-                Text(text)
-                    .font(.title2.bold())
-                    .foregroundColor(.white)
-                    .multilineTextAlignment(.center)
-                Button {
-                    winnerBanner = nil
-                    resetRoundOnly()
-                } label: {
-                    Text(t("משחקון חדש", "Следующая партия", "Next Game"))
-                        .font(.headline)
-                        .padding(.horizontal, 28)
-                        .padding(.vertical, 12)
-                        .background(Color.green)
-                        .foregroundColor(.white)
-                        .cornerRadius(12)
-                }
-            }
-            .padding(24)
-            .background(Color(red: 0.14, green: 0.16, blue: 0.22))
-            .cornerRadius(20)
-            .padding(24)
-        }
-    }
-    
-    // MARK: - Game Logic
-    private func addPoints(to idx: Int, points: Int) {
-        guard idx >= 0 && idx < playerCount else { return }
-        history.append(scores)
-        let oldScore = scores[idx]
-        let newScore = oldScore + points
-        scores[idx] = newScore
-        totals[idx] += points
-        saveAll()
-        
-        if newScore >= targetScore {
-            wins[idx] += 1
-            saveAll()
-            let msg = t("ניצחון ל\(names[idx]) עם \(newScore) נקודות!", "Победа \(names[idx]) со счетом \(newScore)!", "\(names[idx]) wins with \(newScore) points!")
-            winnerBanner = msg
-            audio.playFanfare()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.85) {
-                audio.speak(msg, lang: lang)
-            }
-            return
-        }
-        
-        if announce50 && (newScore / 50) > (oldScore / 50) {
-            let milestone = (newScore / 50) * 50
-            let status = scoresSummaryText()
-            let msg = t("\(names[idx]) עבר \(milestone). \(status)", "\(names[idx]) прошел \(milestone). \(status)", "\(names[idx]) passed \(milestone). \(status)")
-            audio.speak(msg, lang: lang)
-        }
-    }
-    
-    private func undoLast() {
-        guard let prev = history.popLast() else { return }
-        for i in 0..<playerCount {
-            let diff = scores[i] - prev[i]
-            if diff > 0 { totals[i] = max(0, totals[i] - diff) }
-        }
-        scores = prev
-        saveAll()
-    }
-    
-    private func nextTurn() {
-        let step = clockwise ? 1 : -1
-        starterIdx = (starterIdx + step + playerCount) % playerCount
-        saveAll()
-        let msg = t("עכשיו התור להתחיל של \(names[starterIdx])", "Сейчас очередь начинать у \(names[starterIdx])", "Now it is \(names[starterIdx])'s turn to start")
-        audio.speak(msg, lang: lang)
-    }
-    
-    private func resetRoundOnly() {
-        scores = [0, 0, 0, 0]
-        history.removeAll()
-        starterIdx = 0
-        saveAll()
-    }
-    
-    private func resetEntireSeries() {
-        scores = [0, 0, 0, 0]
-        wins = [0, 0, 0, 0]
-        totals = [0, 0, 0, 0]
-        history.removeAll()
-        starterIdx = 0
-        saveAll()
-    }
-    
-    private func scoresSummaryText() -> String {
-        if playerCount == 2 && scores[0] == scores[1] && scores[0] > 0 {
-            return t("תיקו \(scores[0]) לכל אחד", "Ничья \(scores[0])", "Tie at \(scores[0])")
-        }
-        return (0..<playerCount).map { "\(names[$0]) \(scores[$0])" }.joined(separator: ", ")
-    }
-    
-    private func readScoresOnly() {
-        audio.speak(scoresSummaryText(), lang: lang)
-    }
-    
-    private func readSeriesStandings() {
-        let txt = (0..<playerCount).map { "\(names[$0]) \(wins[$0])" }.joined(separator: ", ")
-        let prefix = t("מאזן הסדרה: ", "Счет серии: ", "Series standings: ")
-        audio.speak(prefix + txt, lang: lang)
-    }
-    
-    private func readSeriesTotalPoints() {
-        let txt = (0..<playerCount).map { "\(names[$0]) \(totals[$0])" }.joined(separator: ", ")
-        let prefix = t("סך נקודות בסדרה: ", "Всего очков в серии: ", "Total series points: ")
-        audio.speak(prefix + txt, lang: lang)
-    }
-    
-    private func handleVoice(_ raw: String) {
-        let s = raw.lowercased()
-        for cmd in customCmds where !cmd.phrase.isEmpty && s.contains(cmd.phrase.lowercased()) {
-            if cmd.action == "read_score" { readScoresOnly(); return }
-            if cmd.action == "next_turn" { nextTurn(); return }
-            if cmd.action == "undo" { undoLast(); return }
-        }
-        if s.contains("מאזן") || s.contains("סדרה") || s.contains("серия") || s.contains("series") {
-            readSeriesStandings(); return
-        }
-        if s.contains("ניקוד") || s.contains("מצב") || s.contains("счет") || s.contains("score") {
-            readScoresOnly(); return
-        }
-        if s.contains("סבב") || s.contains("תור") || s.contains("круг") || s.contains("turn") {
-            nextTurn(); return
-        }
-        if s.contains("בטל") || s.contains("מחק") || s.contains("отмена") || s.contains("undo") {
-            undoLast(); return
-        }
-        let nums = s.components(separatedBy: CharacterSet.decimalDigits.inverted).compactMap { Int($0) }.filter { $0 > 0 && $0 <= 200 }
-        guard let pts = nums.first else { return }
-        for i in 0..<playerCount {
-            if s.contains(names[i].lowercased()) {
-                addPoints(to: i, points: pts)
-                return
-            }
-        }
-        if s.contains("ראשון") || s.contains("1") || s.contains("первый") || s.contains("first") { addPoints(to: 0, points: pts) }
-        else if s.contains("שני") || s.contains("2") || s.contains("второй") || s.contains("second") { addPoints(to: 1, points: pts) }
-        else if playerCount >= 3 && (s.contains("שלישי") || s.contains("3")) { addPoints(to: 2, points: pts) }
-        else if playerCount >= 4 && (s.contains("רביעי") || s.contains("4")) { addPoints(to: 3, points: pts) }
-    }
-    
-    // MARK: - Persistence
-    private func loadAll() {
-        let n = namesData.split(separator: "|").map(String.init)
-        if n.count >= 4 { names = Array(n.prefix(4)) }
-        let sn = savedNamesData.split(separator: "|").map(String.init)
-        if !sn.isEmpty { savedNames = sn }
-        let sc = scoresData.split(separator: "|").compactMap { Int($0) }
-        if sc.count >= 4 { scores = Array(sc.prefix(4)) }
-        let wn = winsData.split(separator: "|").compactMap { Int($0) }
-        if wn.count >= 4 { wins = Array(wn.prefix(4)) }
-        let tt = totalsData.split(separator: "|").compactMap { Int($0) }
-        if tt.count >= 4 { totals = Array(tt.prefix(4)) }
-        let cols = pColorsHex.split(separator: "|").compactMap { Color(hex: String($0)) }
-        if cols.count >= 4 { pColors = Array(cols.prefix(4)) }
-        if let d = archiveJson.data(using: .utf8), let arr = try? JSONDecoder().decode([SavedSeries].self, from: d) { archive = arr }
-        if let d = cmdsJson.data(using: .utf8), let arr = try? JSONDecoder().decode([CustomVoiceCmd].self, from: d) { customCmds = arr }
-    }
-    
-    private func saveAll() {
-        namesData = names.joined(separator: "|")
-        savedNamesData = savedNames.joined(separator: "|")
-        scoresData = scores.map(String.init).joined(separator: "|")
-        winsData = wins.map(String.init).joined(separator: "|")
-        totalsData = totals.map(String.init).joined(separator: "|")
-        pColorsHex = pColors.map { $0.toHex() }.joined(separator: "|")
-        if let d = try? JSONEncoder().encode(archive), let s = String(data: d, encoding: .utf8) { archiveJson = s }
-        if let d = try? JSONEncoder().encode(customCmds), let s = String(data: d, encoding: .utf8) { cmdsJson = s }
-    }
-    
-    // MARK: - Series Archive Sheet
-    private var seriesSheet: some View {
-        NavigationView {
-            List {
-                Section(t("שמור סדרה נוכחית", "Сохранить текущую серию", "Save Current Series")) {
-                    HStack {
-                        TextField(t("שם הסדרה (למשל: שישי אצל דני)", "Название серии", "Series name"), text: $newSeriesTitle)
-                        Button(t("שמור", "Сохранить", "Save")) {
-                            let title = newSeriesTitle.trimmingCharacters(in: .whitespaces).isEmpty
-                                ? names.prefix(playerCount).joined(separator: " - ")
-                                : newSeriesTitle
-                            let item = SavedSeries(
-                                title: title,
-                                date: Date(),
-                                playerCount: playerCount,
-                                names: names,
-                                wins: wins,
-                                totalPoints: totals,
-                                currentScores: scores,
-                                targetScore: targetScore
-                            )
-                            archive.insert(item, at: 0)
-                            newSeriesTitle = ""
-                            saveAll()
-                        }
-                        .buttonStyle(.borderedProminent)
-                    }
-                }
-                
-                Section(t("סדרות שמורות (לחץ לחזרה לסדרה)", "Сохраненные серии", "Saved Series")) {
-                    if archive.isEmpty {
-                        Text(t("אין עדיין סדרות שמורות", "Нет сохраненных серий", "No saved series yet"))
-                            .foregroundColor(.secondary)
-                    }
-                    ForEach(archive) { item in
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Text(item.title).font(.headline)
-                                Spacer()
-                                Text(item.date, style: .date).font(.caption).foregroundColor(.secondary)
-                            }
-                            Text((0..<item.playerCount).map { "\(item.names[$0]): 🏆\(item.wins[$0]) (\(item.totalPoints[$0]))" }.joined(separator: " | "))
-                                .font(.caption)
-                                .foregroundColor(.secondary)
-                            Button {
-                                playerCount = item.playerCount
-                                names = item.names
-                                wins = item.wins
-                                totals = item.totalPoints
-                                scores = item.currentScores
-                                targetScore = item.targetScore
-                                history.removeAll()
-                                saveAll()
-                                showSeriesSheet = false
-                            } label: {
-                                Label(t("חזור לסדרה זו", "Вернуться к серии", "Resume Series"), systemImage: "arrow.uturn.left.circle.fill")
-                                    .font(.subheadline.bold())
-                            }
-                            .buttonStyle(.bordered)
-                        }
-                        .padding(.vertical, 4)
-                    }
-                    .onDelete { idxSet in
-                        archive.remove(atOffsets: idxSet)
-                        saveAll()
-                    }
-                }
-            }
-            .navigationTitle(t("סדרות שמורות", "Серии", "Series Archive"))
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(t("סגור", "Закрыть", "Done")) { showSeriesSheet = false }
-                }
-            }
-        }
-        .environment(\.layoutDirection, lang.isRTL ? .rightToLeft : .leftToRight)
-    }
-    
+
     // MARK: - Settings Sheet
     private var settingsSheet: some View {
         NavigationView {
             Form {
-                Section(t("שפה ויעד ניצחון", "Язык и цель", "Language & Target")) {
-                    Picker(t("שפה", "Язык", "Language"), selection: $langRaw) {
-                        ForEach(AppLang.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
+                // 1. Language & Target Score
+                Section(header: settingHeader(t("שפה ויעד ניצחון", "Язык и цель", "Language & Target Score"), help: t("בחר שפה ואת ניקוד היעד לניצחון במשחקון, ברירת המחדל היא 180", "Выберите язык и целевой счет победы", "Choose language and target winning score"))) {
+                    Picker(t("שפת אפליקציה", "Язык", "Language"), selection: $appLangRaw) {
+                        ForEach(AppLanguage.allCases) { l in
+                            Text(l.displayName).tag(l.rawValue)
+                        }
                     }
-                    .pickerStyle(.segmented)
-                    
+                    .onChange(of: appLangRaw) { _ in
+                        audioManager.reloadVoices(for: lang.rawValue)
+                    }
+
                     Stepper(value: $targetScore, in: 50...500, step: 5) {
-                        Text("\(t("ניקוד לניצחון", "Очков для победы", "Target Score")): \(targetScore)")
-                            .font(.headline)
+                        HStack {
+                            Text(t("ניקוד לניצחון:", "Очки для победы:", "Target Score:"))
+                            Spacer()
+                            Text("\(targetScore)").bold().foregroundColor(.blue)
+                        }
                     }
-                    HStack {
+
+                    HStack(spacing: 8) {
                         ForEach([100, 150, 180, 200], id: \.self) { preset in
                             Button("\(preset)") { targetScore = preset }
                                 .buttonStyle(.bordered)
-                                .tint(targetScore == preset ? .green : .gray)
+                                .tint(targetScore == preset ? .blue : .gray)
                         }
                     }
                 }
-                
-                Section(header: HStack {
-                    Text(t("משתתפים וסדר ישיבה (גרור לשינוי סדר)", "Игроки и порядок", "Players & Order"))
-                    Spacer()
-                    helpBtn(t("בחר 2, 3 או 4 משתתפים וגרור את השורות כדי לסדר לפי מקומות הישיבה סביב השולחן", "Выберите число игроков и перетащите строки", "Select player count and drag rows to match seating order"))
-                }) {
-                    Picker(t("כמות משתתפים", "Количество", "Players"), selection: $playerCount) {
+
+                // 2. Voice & Speech Customization (Many Voice Styles + System Voices)
+                Section(header: settingHeader(t("קול הקראה, סגנון ושמע", "Голос и звук", "Voice & Speech"), help: t("כאן ניתן לבחור מתוך 8 סגנונות קריינות שונים, לשלוט בעוצמת ההקראה בנפרד מהטלפון ולהשמיע דוגמה", "Выберите стиль голоса и громкость озвучки", "Choose from 8 voice styles and independent speech volume"))) {
+                    Toggle(t("הקרא ניקוד בכל הוספה (כולל סך הכל)", "Озвучивать каждое добавление", "Speak on every score add"), isOn: $speakOnEveryAdd)
+                    Toggle(t("הכרז אוטומטית כל 50 נקודות", "Объявлять каждые 50 очков", "Announce every 50 points"), isOn: $announceEvery50)
+                    Toggle(t("הנמך מוזיקה (YouTube) בזמן הקראה", "Приглушать музыку при озвучке", "Duck YouTube audio while speaking"), isOn: $duckYouTubeAudio)
+
+                    Picker(t("סגנון קריין (8 אפשרויות)", "Стиль диктора (8 вариантов)", "Announcer Style (8 options)"), selection: $voicePresetRaw) {
+                        ForEach(VoiceStylePreset.allCases) { preset in
+                            Text(preset.title(lang: lang)).tag(preset.rawValue)
+                        }
+                    }
+
+                    if !audioManager.availableVoices.isEmpty {
+                        Picker(t("קול מערכת iOS", "Системный голос iOS", "iOS System Voice"), selection: $selectedVoiceId) {
+                            Text(t("אוטומטי (הטוב ביותר)", "Автоматически", "Automatic (Best)")).tag("")
+                            ForEach(audioManager.availableVoices, id: \.identifier) { v in
+                                let star = (v.quality == .enhanced || v.quality == .premium) ? " ★" : ""
+                                Text("\(v.name)\(star)").tag(v.identifier)
+                            }
+                        }
+                    }
+
+                    VStack(alignment: .leading) {
+                        Text("\(t("עוצמת הקראה נפרדת:", "Громкость озвучки:", "Speech Volume:")) \(Int(speechVolume * 100))%")
+                        Slider(value: $speechVolume, in: 0.1...1.0, step: 0.05)
+                    }
+
+                    Button(action: {
+                        let sample = t("ניצן, פלוס 20 נקודות, סך הכל 140!", "Ницан, плюс 20 очков, всего 140!", "Nitzan, plus 20 points, total 140!")
+                        speakText(sample)
+                    }) {
+                        Label(t("🔊 השמע דוגמת קול עכשיו", "🔊 Проверить голос", "🔊 Test Voice Sample"), systemImage: "play.circle.fill")
+                            .foregroundColor(.blue)
+                    }
+                }
+
+                // 3. Players Count, Drag Reordering & Turn Direction
+                Section(header: settingHeader(t("משתתפים, סדר ישיבה וכיוון סבב", "Игроки и порядок хода", "Players & Turn Order"), help: t("בחר 2, 3 או 4 משתתפים, גרור את השמות לסידור סביב השולחן והפוך את כיוון הסבב", "Настройте количество и порядок игроков", "Set 2, 3, or 4 players and drag to reorder"))) {
+                    Picker(t("כמות משתתפים", "Количество игроков", "Players"), selection: $playerCount) {
                         Text("2").tag(2)
                         Text("3").tag(3)
                         Text("4").tag(4)
                     }
                     .pickerStyle(.segmented)
-                    
+
+                    Toggle(t("סבב עם כיוון השעון", "По часовой стрелке", "Clockwise Turn Order"), isOn: $clockwiseTurn)
+
                     ForEach(0..<playerCount, id: \.self) { idx in
                         HStack {
+                            Image(systemName: "line.3.horizontal").foregroundColor(.gray)
+                            TextField(t("שם שחקן \(idx + 1)", "Игрок \(idx + 1)", "Player \(idx + 1)"), text: Binding(
+                                get: { names[idx] },
+                                set: { names[idx] = $0; savePersistedState() }
+                            ))
                             ColorPicker("", selection: Binding(
-                                get: { pColors[idx] },
-                                set: { pColors[idx] = $0; saveAll() }
+                                get: { Color(hex: playerHexes[idx]) },
+                                set: { playerHexes[idx] = $0.toHex(); savePersistedState() }
                             ))
                             .labelsHidden()
-                            TextField("", text: Binding(
-                                get: { names[idx] },
-                                set: { names[idx] = $0; saveAll() }
-                            ))
                         }
                     }
-                    .onMove { from, to in
-                        var subNames = Array(names.prefix(playerCount))
-                        var subWins = Array(wins.prefix(playerCount))
-                        var subTotals = Array(totals.prefix(playerCount))
-                        var subScores = Array(scores.prefix(playerCount))
-                        var subCols = Array(pColors.prefix(playerCount))
-                        subNames.move(fromOffsets: from, toOffset: to)
-                        subWins.move(fromOffsets: from, toOffset: to)
-                        subTotals.move(fromOffsets: from, toOffset: to)
-                        subScores.move(fromOffsets: from, toOffset: to)
-                        subCols.move(fromOffsets: from, toOffset: to)
-                        for i in 0..<playerCount {
-                            names[i] = subNames[i]
-                            wins[i] = subWins[i]
-                            totals[i] = subTotals[i]
-                            scores[i] = subScores[i]
-                            pColors[i] = subCols[i]
-                        }
-                        saveAll()
+                    .onMove { source, destination in
+                        names.move(fromOffsets: source, toOffset: destination)
+                        scores.move(fromOffsets: source, toOffset: destination)
+                        seriesWins.move(fromOffsets: source, toOffset: destination)
+                        seriesTotals.move(fromOffsets: source, toOffset: destination)
+                        playerHexes.move(fromOffsets: source, toOffset: destination)
+                        savePersistedState()
                     }
-                    
-                    Toggle(t("כיוון סבב עם השעון", "По часовой стрелке", "Clockwise Turn Order"), isOn: $clockwise)
                 }
-                
-                Section(t("רשימת שמות שמורה (הוספה ומחיקה)", "Сохраненные имена", "Saved Names")) {
+
+                // 4. Saved Names Management (Add & Delete)
+                Section(header: settingHeader(t("רשימת שמות שמורים (הוספה ומחיקה)", "Сохраненные имена", "Saved Player Names"), help: t("הוסף שמות קבועים לבחירה מהירה או מחק שמות קיימים", "Добавляйте или удаляйте имена", "Add or delete saved player names"))) {
                     HStack {
-                        TextField(t("הוסף שם חדש...", "Новое имя...", "Add name..."), text: $newSavedName)
+                        TextField(t("שם חדש להוספה...", "Новое имя...", "New name..."), text: $newSavedNameInput)
                         Button(t("הוסף", "Добавить", "Add")) {
-                            let clean = newSavedName.trimmingCharacters(in: .whitespaces)
-                            if !clean.isEmpty && !savedNames.contains(clean) {
-                                savedNames.append(clean)
-                                newSavedName = ""
-                                saveAll()
+                            let trimmed = newSavedNameInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !trimmed.isEmpty && !savedNames.contains(trimmed) {
+                                savedNames.append(trimmed)
+                                newSavedNameInput = ""
+                                savePersistedState()
                             }
                         }
+                        .buttonStyle(.borderedProminent)
                     }
-                    ForEach(savedNames, id: \.self) { sn in
+
+                    ForEach(savedNames, id: \.self) { name in
                         HStack {
-                            Text(sn)
+                            Text(name)
                             Spacer()
                             Button(role: .destructive) {
-                                savedNames.removeAll { $0 == sn }
-                                saveAll()
+                                savedNames.removeAll { $0 == name }
+                                savePersistedState()
                             } label: {
-                                Image(systemName: "trash")
-                                    .foregroundColor(.red)
+                                Image(systemName: "trash").foregroundColor(.red)
                             }
                         }
+                    }
+                    .onDelete { offsets in
+                        savedNames.remove(atOffsets: offsets)
+                        savePersistedState()
                     }
                 }
-                
-                Section(header: HStack {
-                    Text(t("שמע, קריין ו-YouTube", "Звук и голос", "Audio & Voice"))
-                    Spacer()
-                    helpBtn(t("בחר קול קריין טבעי מהמכשיר ושלוט בעוצמת ההקראה בנפרד מווליום המוזיקה", "Выберите голос диктора и громкость", "Select voice and speech volume"))
-                }) {
-                    if !audio.availableVoices.isEmpty {
-                        Picker(t("קול קריין", "Голос диктора", "Voice"), selection: $audio.selectedVoiceId) {
-                            ForEach(audio.availableVoices, id: \.identifier) { v in
-                                Text("\(v.name) \(v.quality == .enhanced ? "★" : "")").tag(v.identifier)
-                            }
-                        }
-                        .onChange(of: audio.selectedVoiceId) { val in
-                            UserDefaults.standard.set(val, forKey: "dv_voiceId")
-                        }
-                    }
-                    Button {
-                        audio.speak(t("בדיקת קול קריין, המשחק מוכן להתחלה", "Проверка голоса, игра готова", "Voice test, game is ready"), lang: lang)
-                    } label: {
-                        Label(t("השמע דוגמת קול", "Тест голоса", "Test Voice"), systemImage: "play.circle.fill")
-                    }
-                    
+
+                // 5. Sizes & Custom Colors
+                Section(header: settingHeader(t("גדלים, צבעי רקע וניקוד", "Размеры и цвета", "Sizes & Colors"), help: t("הגדל או הקטן את ספרות הניקוד ואת כפתורי הפלוס, ובחר צבעים אישיים לרקע ולמשבצות", "Настройте размеры шрифта, кнопок и цвета", "Adjust score size, button size, and custom colors"))) {
                     VStack(alignment: .leading) {
-                        Text("\(t("עוצמת הקראה", "Громкость речи", "Speech Volume")): \(Int(audio.voiceVol * 100))%")
-                        Slider(value: $audio.voiceVol, in: 0.1...1.0)
-                            .onChange(of: audio.voiceVol) { val in
-                                UserDefaults.standard.set(val, forKey: "dv_voiceVol")
-                            }
+                        Text("\(t("גודל ספרות ניקוד:", "Размер цифр счета:", "Score Font Size:")) \(Int(scoreFontScale * 100))%")
+                        Slider(value: $scoreFontScale, in: 0.7...1.8, step: 0.05)
                     }
-                    Toggle(t("הנמך מוזיקה (YouTube) בזמן הקראה", "Приглушать музыку при речи", "Duck Music While Speaking"), isOn: $audio.duckMusic)
-                        .onChange(of: audio.duckMusic) { val in
-                            UserDefaults.standard.set(val, forKey: "dv_duckMusic")
-                        }
-                    Toggle(t("הכרזה אוטומטית כל 50 נקודות", "Объявлять каждые 50 очков", "Announce Every 50 Pts"), isOn: $announce50)
-                }
-                
-                Section(t("עיצוב, גדלים וצבעים", "Дизайн и размеры", "Design, Sizes & Colors")) {
-                    Toggle(t("מצב לילה (רקע כהה)", "Темная тема", "Dark Mode"), isOn: $darkBg)
-                    Toggle(t("מנע כיבוי מסך אוטומטי", "Не выключать экран", "Keep Screen Awake"), isOn: $keepAwake)
-                    
+
+                    VStack(alignment: .leading) {
+                        Text("\(t("גודל כפתורי ניקוד (+5 עד +40):", "Размер кнопок (+5..+40):", "Point Buttons Size:")) \(Int(pointButtonScale * 100))%")
+                        Slider(value: $pointButtonScale, in: 0.8...1.6, step: 0.05)
+                    }
+
+                    VStack(alignment: .leading) {
+                        Text("\(t("גובה משבצות במסך מלא:", "Высота карточек:", "Full-Screen Card Height:")) \(Int(cardHeightScale * 100))%")
+                        Slider(value: $cardHeightScale, in: 0.75...1.25, step: 0.05)
+                    }
+
+                    Toggle(t("מנע כיבוי מסך אוטומטי", "Не выключать экран", "Keep Screen Awake"), isOn: $keepScreenAwake)
+                    Toggle(t("מצב כהה (לילה)", "Темная тема", "Dark Mode"), isOn: $darkMode)
+
                     Toggle(t("צבע רקע מותאם למסך", "Свой цвет фона", "Custom Screen Background"), isOn: $useCustomBg)
                     if useCustomBg {
                         ColorPicker(t("בחר צבע רקע", "Цвет фона", "Background Color"), selection: Binding(
-                            get: { Color(hex: bgHex) ?? .black },
-                            set: { bgHex = $0.toHex() }
+                            get: { Color(hex: customBgHex) },
+                            set: { customBgHex = $0.toHex() }
                         ))
                     }
-                    
-                    Toggle(t("צבע רקע למשבצות שחקנים", "Цвет карточек игроков", "Custom Tile Background"), isOn: $useCardBg)
-                    if useCardBg {
-                        ColorPicker(t("בחר צבע משבצת", "Цвет карточки", "Tile Color"), selection: Binding(
-                            get: { Color(hex: cardBgHex) ?? .gray },
-                            set: { cardBgHex = $0.toHex() }
+
+                    Toggle(t("צבע רקע מותאם למשבצות", "Свой цвет карточек", "Custom Card Background"), isOn: $useCustomCardBg)
+                    if useCustomCardBg {
+                        ColorPicker(t("בחר צבע למשבצות", "Цвет карточек", "Card Color"), selection: Binding(
+                            get: { Color(hex: customCardBgHex) },
+                            set: { customCardBgHex = $0.toHex() }
                         ))
                     }
-                    
-                    Toggle(t("צבע מותאם לספרות הניקוד", "Цвет цифр счета", "Custom Score Color"), isOn: $useScoreColor)
-                    if useScoreColor {
-                        ColorPicker(t("בחר צבע ניקוד", "Цвет счета", "Score Color"), selection: Binding(
-                            get: { Color(hex: scoreHex) ?? .white },
-                            set: { scoreHex = $0.toHex() }
+
+                    Toggle(t("צבע מותאם לספרות הניקוד", "Свой цвет цифр счета", "Custom Score Color"), isOn: $useCustomScoreColor)
+                    if useCustomScoreColor {
+                        ColorPicker(t("בחר צבע לניקוד", "Цвет счета", "Score Text Color"), selection: Binding(
+                            get: { Color(hex: customScoreColorHex) },
+                            set: { customScoreColorHex = $0.toHex() }
                         ))
-                    }
-                    
-                    VStack(alignment: .leading) {
-                        Text("\(t("גודל ספרות הניקוד", "Размер цифр счета", "Score Number Size")): \(Int(scoreScale * 100))%")
-                        Slider(value: $scoreScale, in: 0.7...1.8, step: 0.05)
-                    }
-                    VStack(alignment: .leading) {
-                        Text("\(t("גודל כפתורי ניקוד (+5 עד +40)", "Размер кнопок очков", "Point Buttons Size")): \(Int(btnScale * 100))%")
-                        Slider(value: $btnScale, in: 0.8...1.6, step: 0.05)
-                    }
-                    VStack(alignment: .leading) {
-                        Text("\(t("גובה משבצות במסך מלא", "Высота карточек", "Full Screen Tile Height")): \(Int(tileScale * 100))%")
-                        Slider(value: $tileScale, in: 0.75...1.25, step: 0.05)
                     }
                 }
-                
-                Section(t("ניהול סדרה", "Управление серией", "Series Management")) {
-                    Button { readSeriesTotalPoints() } label: {
-                        Label(t("הקרא סך נקודות מצטבר בסדרה", "Озвучить сумму очков серии", "Read Total Series Points"), systemImage: "sum")
-                    }
+
+                // 6. Reset Series
+                Section {
                     Button(role: .destructive) {
                         showSettings = false
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                            showResetSeriesConfirm = true
-                        }
+                        showResetSeriesConfirm = true
                     } label: {
-                        Label(t("איפוס סדרה (ניצחונות ונקודות)", "Сбросить серию", "Reset Series"), systemImage: "trash.fill")
+                        Label(t("איפוס סדרה מלא (ניצחונות וסך נקודות)", "Сбросить всю серию", "Reset Entire Series"), systemImage: "trash.fill")
                     }
                 }
             }
@@ -1142,43 +1004,330 @@ struct ContentView: View {
             .navigationTitle(t("הגדרות", "Настройки", "Settings"))
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(t("סיום", "Готово", "Done")) { showSettings = false }
+                    Button(t("סיום", "Готово", "Done")) {
+                        savePersistedState()
+                        showSettings = false
+                    }
                 }
             }
         }
-        .environment(\.layoutDirection, lang.isRTL ? .rightToLeft : .leftToRight)
     }
-    
-    private func helpBtn(_ explanation: String) -> some View {
-        Button {
-            audio.speak(explanation, lang: lang)
-        } label: {
-            Image(systemName: "speaker.wave.2.circle.fill")
-                .font(.title3)
-                .foregroundColor(.blue)
-        }
-        .buttonStyle(.plain)
-    }
-}
 
-extension Color {
-    init?(hex: String) {
-        var h = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
-        var int: UInt64 = 0
-        guard Scanner(string: h).scanHexInt64(&int) else { return nil }
-        let r, g, b: UInt64
-        if h.count == 6 {
-            (r, g, b) = (int >> 16, int >> 8 & 0xFF, int & 0xFF)
-        } else {
-            return nil
+    // MARK: - Series Archive Sheet
+    private var seriesArchiveSheet: some View {
+        NavigationView {
+            List {
+                Section(header: Text(t("שמירת הסדרה הנוכחית", "Сохранить текущую серию", "Save Current Series"))) {
+                    HStack {
+                        TextField(t("שם הסדרה (למשל: שישי בערב)", "Название серии", "Series title"), text: $newSeriesTitleInput)
+                        Button(t("שמור סדרה", "Сохранить", "Save")) {
+                            saveCurrentSeriesToArchive()
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                }
+
+                Section(header: Text(t("סדרות שמורות (לחץ לחזרה)", "Сохраненные серии", "Saved Series"))) {
+                    if savedSeriesList.isEmpty {
+                        Text(t("אין עדיין סדרות שמורות", "Нет сохраненных серий", "No saved series yet"))
+                            .foregroundColor(.gray)
+                    } else {
+                        ForEach(savedSeriesList) { rec in
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack {
+                                    Text(rec.title).font(.headline)
+                                    Spacer()
+                                    Text(rec.dateString).font(.caption).foregroundColor(.gray)
+                                }
+                                Text(summaryLine(for: rec))
+                                    .font(.subheadline)
+                                    .foregroundColor(.secondary)
+                                Button(action: {
+                                    restoreSeries(rec)
+                                    showSeriesArchive = false
+                                }) {
+                                    Label(t("חזור לסדרה זו", "Вернуться к серии", "Resume This Series"), systemImage: "arrow.uturn.left.circle.fill")
+                                        .font(.subheadline.bold())
+                                        .foregroundColor(.green)
+                                }
+                            }
+                            .padding(.vertical, 4)
+                        }
+                        .onDelete { offsets in
+                            savedSeriesList.remove(atOffsets: offsets)
+                            persistSeriesArchive()
+                        }
+                    }
+                }
+            }
+            .navigationTitle(t("סדרות שמורות", "Архив серий", "Series Archive"))
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(t("סגור", "Закрыть", "Close")) { showSeriesArchive = false }
+                }
+            }
         }
-        self.init(.sRGB, red: Double(r) / 255, green: Double(g) / 255, blue: Double(b) / 255, opacity: 1)
     }
-    
-    func toHex() -> String {
-        let uic = UIColor(self)
-        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        uic.getRed(&r, green: &g, blue: &b, alpha: &a)
-        return String(format: "#%02X%02X%02X", Int(r * 255), Int(g * 255), Int(b * 255))
+
+    // MARK: - Helpers & Logic
+    private func settingHeader(_ title: String, help: String) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            Button(action: { speakText(help) }) {
+                Image(systemName: "speaker.wave.2.circle.fill")
+                    .font(.body)
+                    .foregroundColor(.blue)
+            }
+        }
+    }
+
+    private func orderedIndicesForTable() -> [Int] {
+        if playerCount == 2 { return [0, 1] }
+        if playerCount == 3 {
+            return clockwiseTurn ? [0, 1, 2] : [1, 0, 2]
+        }
+        // 4 players arranged around table without diagonal crossing
+        return clockwiseTurn ? [0, 1, 3, 2] : [1, 0, 2, 3]
+    }
+
+    private func addPoints(_ points: Int, to idx: Int) {
+        guard idx >= 0 && idx < playerCount else { return }
+        let prev = scores[idx]
+        let updated = prev + points
+        scores[idx] = updated
+        seriesTotals[idx] += points
+        history.append(ScoreAction(playerIndex: idx, points: points, prevScore: prev))
+        savePersistedState()
+
+        if updated >= targetScore {
+            seriesWins[idx] += 1
+            savePersistedState()
+            audioManager.playVictoryFanfare()
+            let winMsg = t(
+                "ניצחון ל\(names[idx]) עם \(updated) נקודות! מאזן הסדרה כעת: \(seriesSummaryText())",
+                "Победа \(names[idx]) со счетом \(updated)! Счет серии: \(seriesSummaryText())",
+                "\(names[idx]) wins with \(updated) points! Series score: \(seriesSummaryText())"
+            )
+            withAnimation { winnerBannerText = winMsg }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+                withAnimation { winnerBannerText = nil }
+            }
+            speakText(winMsg)
+            return
+        }
+
+        let crossed50 = (updated / 50) > (prev / 50)
+        if crossed50 && announceEvery50 {
+            let milestone = (updated / 50) * 50
+            let msg = t(
+                "\(names[idx]), פלוס \(points) נקודות, סך הכל \(updated). חציית \(milestone) נקודות! \(allScoresSummaryText())",
+                "\(names[idx]), плюс \(points), всего \(updated). Пройдено \(milestone) очков! \(allScoresSummaryText())",
+                "\(names[idx]), plus \(points), total \(updated). Passed \(milestone) points! \(allScoresSummaryText())"
+            )
+            speakText(msg)
+        } else if speakOnEveryAdd {
+            let msg = t(
+                "\(names[idx]), פלוס \(points) נקודות, סך הכל \(updated)",
+                "\(names[idx]), плюс \(points) очков, всего \(updated)",
+                "\(names[idx]), plus \(points) points, total \(updated)"
+            )
+            speakText(msg)
+        }
+    }
+
+    private func undoLastAction() {
+        guard let last = history.popLast() else { return }
+        scores[last.playerIndex] = last.prevScore
+        seriesTotals[last.playerIndex] = max(0, seriesTotals[last.playerIndex] - last.points)
+        savePersistedState()
+        speakText(t("בוטל מהלך אחרון", "Последний ход отменен", "Last action undone"))
+    }
+
+    private func advanceRoundStarter() {
+        let step = clockwiseTurn ? 1 : (playerCount - 1)
+        starterIndex = (starterIndex + step) % playerCount
+        savePersistedState()
+        let msg = t(
+            "סבב חדש. עכשיו התור להתחיל של \(names[starterIndex])",
+            "Новый раунд. Сейчас начинает \(names[starterIndex])",
+            "New round. Now it is \(names[starterIndex])'s turn to start"
+        )
+        speakText(msg)
+    }
+
+    private func startNewGame() {
+        for i in 0..<4 { scores[i] = 0 }
+        history.removeAll()
+        winnerBannerText = nil
+        savePersistedState()
+        speakText(t("משחק חדש התחיל", "Новая игра началась", "New game started"))
+    }
+
+    private func resetEntireSeries() {
+        for i in 0..<4 {
+            scores[i] = 0
+            seriesWins[i] = 0
+            seriesTotals[i] = 0
+        }
+        history.removeAll()
+        winnerBannerText = nil
+        savePersistedState()
+        speakText(t("הסדרה אופסה בהצלחה", "Серия сброшена", "Series reset"))
+    }
+
+    private func speakCurrentScores() {
+        let activeScores = (0..<playerCount).map { scores[$0] }
+        if Set(activeScores).count == 1 && activeScores[0] > 0 {
+            let tieMsg = t(
+                "תיקו! \(allScoresSummaryText())",
+                "Ничья! \(allScoresSummaryText())",
+                "It's a tie! \(allScoresSummaryText())"
+            )
+            speakText(tieMsg)
+        } else {
+            speakText(allScoresSummaryText())
+        }
+    }
+
+    private func speakSeriesBalance() {
+        speakText(t("מאזן הסדרה: \(seriesSummaryText())", "Баланс серии: \(seriesSummaryText())", "Series balance: \(seriesSummaryText())"))
+    }
+
+    private func speakSeriesTotalPoints() {
+        let parts = (0..<playerCount).map { "\(names[$0]): \(seriesTotals[$0])" }
+        let msg = t(
+            "סך כל הנקודות בסדרה: \(parts.joined(separator: ", "))",
+            "Общая сумма очков в серии: \(parts.joined(separator: ", "))",
+            "Total series points: \(parts.joined(separator: ", "))"
+        )
+        speakText(msg)
+    }
+
+    private func allScoresSummaryText() -> String {
+        (0..<playerCount).map { "\(names[$0]) \(scores[$0])" }.joined(separator: ", ")
+    }
+
+    private func seriesSummaryText() -> String {
+        (0..<playerCount).map { "\(names[$0]) \(seriesWins[$0])" }.joined(separator: ", ")
+    }
+
+    private func speakText(_ text: String) {
+        audioManager.speak(text, lang: lang, volume: Float(speechVolume), voiceIdentifier: selectedVoiceId, preset: voicePreset)
+    }
+
+    private func handleVoiceCommand(_ raw: String) {
+        let text = raw.lowercased()
+        let numbers = text.components(separatedBy: CharacterSet.decimalDigits.inverted).compactMap { Int($0) }
+        guard let pts = numbers.first(where: { pointValues.contains($0) }) else { return }
+
+        for i in 0..<playerCount {
+            if text.contains(names[i].lowercased()) {
+                addPoints(pts, to: i)
+                return
+            }
+        }
+        let ordinals = [
+            ["ראשון", "1", "первый", "first"],
+            ["שני", "2", "второй", "second"],
+            ["שלישי", "3", "третий", "third"],
+            ["רביעי", "4", "четвертый", "fourth"]
+        ]
+        for i in 0..<playerCount {
+            if ordinals[i].contains(where: { text.contains($0) }) {
+                addPoints(pts, to: i)
+                return
+            }
+        }
+    }
+
+    private func updateIdleTimer() {
+        UIApplication.shared.isIdleTimerDisabled = (isFullScreenGame || keepScreenAwake)
+    }
+
+    private func saveCurrentSeriesToArchive() {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "dd/MM/yyyy HH:mm"
+        let title = newSeriesTitleInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? (0..<playerCount).map { names[$0] }.joined(separator: " - ")
+            : newSeriesTitleInput
+        let rec = SavedSeriesRecord(
+            title: title,
+            dateString: formatter.string(from: Date()),
+            playerCount: playerCount,
+            names: names,
+            scores: scores,
+            seriesWins: seriesWins,
+            seriesTotalPoints: seriesTotals,
+            targetScore: targetScore,
+            starterIndex: starterIndex
+        )
+        savedSeriesList.insert(rec, at: 0)
+        newSeriesTitleInput = ""
+        persistSeriesArchive()
+        speakText(t("הסדרה נשמרה", "Серия сохранена", "Series saved"))
+    }
+
+    private func restoreSeries(_ rec: SavedSeriesRecord) {
+        playerCount = rec.playerCount
+        names = rec.names
+        scores = rec.scores
+        seriesWins = rec.seriesWins
+        seriesTotals = rec.seriesTotalPoints
+        targetScore = rec.targetScore
+        starterIndex = rec.starterIndex
+        savePersistedState()
+        speakText(t("נטענה סדרה: \(rec.title)", "Загружена серия: \(rec.title)", "Loaded series: \(rec.title)"))
+    }
+
+    private func summaryLine(for rec: SavedSeriesRecord) -> String {
+        (0..<rec.playerCount).map { "\(rec.names[$0]): 🏆\(rec.seriesWins[$0]) (\(rec.scores[$0]))" }.joined(separator: " | ")
+    }
+
+    private func savePersistedState() {
+        savedNamesData = savedNames.joined(separator: "|")
+        activeNamesData = names.joined(separator: "|")
+        activeScoresData = scores.map { String($0) }.joined(separator: "|")
+        seriesWinsData = seriesWins.map { String($0) }.joined(separator: "|")
+        seriesTotalsData = seriesTotals.map { String($0) }.joined(separator: "|")
+        playerColorsData = playerHexes.joined(separator: "|")
+    }
+
+    private func loadPersistedState() {
+        savedNames = savedNamesData.split(separator: "|").map { String($0) }
+        let loadedNames = activeNamesData.split(separator: "|").map { String($0) }
+        if loadedNames.count >= 4 { names = Array(loadedNames.prefix(4)) }
+
+        let loadedScores = activeScoresData.split(separator: "|").compactMap { Int($0) }
+        if loadedScores.count >= 4 { scores = Array(loadedScores.prefix(4)) }
+
+        let loadedWins = seriesWinsData.split(separator: "|").compactMap { Int($0) }
+        if loadedWins.count >= 4 { seriesWins = Array(loadedWins.prefix(4)) }
+
+        let loadedTotals = seriesTotalsData.split(separator: "|").compactMap { Int($0) }
+        if loadedTotals.count >= 4 { seriesTotals = Array(loadedTotals.prefix(4)) }
+
+        let loadedHexes = playerColorsData.split(separator: "|").map { String($0) }
+        if loadedHexes.count >= 4 { playerHexes = Array(loadedHexes.prefix(4)) }
+
+        if let data = savedSeriesJSON.data(using: .utf8),
+           let decoded = try? JSONDecoder().decode([SavedSeriesRecord].self, from: data) {
+            savedSeriesList = decoded
+        }
+    }
+
+    private func persistSeriesArchive() {
+        if let encoded = try? JSONEncoder().encode(savedSeriesList),
+           let str = String(data: encoded, encoding: .utf8) {
+            savedSeriesJSON = str
+        }
+    }
+
+    private func t(_ he: String, _ ru: String, _ en: String) -> String {
+        switch lang {
+        case .he: return he
+        case .ru: return ru
+        case .en: return en
+        }
     }
 }
